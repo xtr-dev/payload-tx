@@ -1,0 +1,116 @@
+{
+  "$schema": "https://unpkg.com/@xtr-dev/changelog/schema/versions.schema.json",
+  "schemaVersion": 2,
+  "versions": [
+    {
+      "version": "0.1.0",
+      "date": "2026-12-11",
+      "commit": "6ad380c",
+      "breaking": true,
+      "groups": {
+        "breaking": [
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "close review findings in the SQL helpers, claimUpdate and after-commit (#2)",
+            "commit": "3e54a4d",
+            "hash": "3e54a4d0667350a5494584512b5b7a6ff50ec276",
+            "author": "Bas",
+            "breaking": true,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ],
+        "features": [
+          {
+            "type": "feat",
+            "scope": null,
+            "description": "warn at startup when the database has no transactions (#3)",
+            "commit": "039c019",
+            "hash": "039c019f519f25c37dece48520aa29bba9f3a550",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "feat",
+            "scope": null,
+            "description": "transaction helpers, claimUpdate, after-commit callbacks and test setup (#1)",
+            "commit": "9b5b297",
+            "hash": "9b5b297d61c036575a4fcfcfc5f9ac1ebd720044",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ],
+        "fixes": [
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "close review findings in the SQL helpers, claimUpdate and after-commit (#2)",
+            "commit": "3e54a4d",
+            "hash": "3e54a4d0667350a5494584512b5b7a6ff50ec276",
+            "author": "Bas",
+            "breaking": true,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ],
+        "other": [
+          {
+            "type": "chore",
+            "scope": null,
+            "description": "start the package version at 0.0.0 so the first release can be 0.1.0 (#4)",
+            "commit": "6ad380c",
+            "hash": "6ad380c3936d11fc9c461179f17b333b270c2707",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "t <t@example.invalid>"
+              },
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "chore",
+            "scope": null,
+            "description": "add licence and gitignore",
+            "commit": "ef96211",
+            "hash": "ef962115648498c117fe35dfe3834a53d2b1ce4e",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-Authored-By",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
