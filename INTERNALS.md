@@ -19,6 +19,29 @@ The `sessions` registry is the object in which an adapter keeps its open transac
 | `payload.db.connection.getClient().options.replicaSet` holding the replica set's name on the MongoDB adapter | The wording of `warnIfNoTransactions` | `tests/standalone.spec.ts`, "warns once that MongoDB needs a replica set for transactions", and `tests/supportsTransactions.spec.ts`, "warns once, however often…" on MongoDB |
 | `getDataLoader` and `isolateObjectProperty` exported from `payload`, and the data loader writing a read's transaction onto its own request | `withoutTransaction` | `tests/afterCommit.spec.ts`, "populates relationships with a data loader of its own" |
 
+## How the MongoDB adapter decides about transactions
+
+Payload's MongoDB adapter decides after it has connected: it keeps transactions only when the MongoDB driver's client options hold a replica set name, and turns them off otherwise without logging anything. The name comes from `?replicaSet=rs0` in the connection string. For a `mongodb+srv://` string without that parameter, the driver takes it from the `replicaSet` entry of the host's DNS TXT record, which Atlas publishes for replica set clusters. A host whose TXT record has no such entry runs without transactions. The SRV case was read from the adapter and driver source (driver 6.20) and not run against Atlas, so check your own setup with `supportsTransactions(payload)` or the startup warning.
+
+## Why `claimUpdate` does not use Payload's conditional update
+
+`claimUpdate` never passes `options: { atomic: true }` to Payload, on any Payload version. `payload.db.updateOne({ where })` is atomic on MongoDB on every supported Payload version, and `claimUpdate` uses it there. On the Postgres and SQLite adapters, which are built on Drizzle, it selects the matching row and updates it in a second statement. `@payloadcms/drizzle` 3.90.0 added `options: { atomic: true }`, which does the update in one statement, but 3.89.0 and earlier ignore the option and run the two statements without an error. A caller on the supported range of Payload versions could not tell which of the two it got, so `claimUpdate` sends its own `UPDATE … WHERE … RETURNING` statement on Postgres and SQLite and has no check of the Payload version.
+
+## When a resolved commit is not a commit
+
+A `commitTransaction` that resolves does not always mean the data is stored. The wrapper around it runs the after-commit callbacks only when all of the following hold, and calls `onDropped` otherwise:
+
+- The adapter still held the transaction when it was asked to commit. Payload's adapters return without an error for a transaction that is gone. That happens after a nested operation on the same request failed: Payload rolls the whole transaction back, even when the caller caught the error.
+- On MongoDB, the session still reported an open transaction, and the commit did not throw. A transaction that the server aborted after a write conflict fails at its commit.
+- On Postgres and SQLite, the transaction could still run a statement right before the commit. The wrapper sends one `SELECT 1` to find out, and only when work is waiting. A Postgres transaction cannot run a statement after one of its statements failed, even if the failure was caught, and Postgres then answers `COMMIT` with a rollback and no error. A transaction whose connection is lost cannot run a statement either. The library logs the reason with `payload.logger.error`, because the adapter reports nothing. The operation itself still resolves, as it does without this library.
+
+That leaves two cases in which callbacks run although the data may not be stored:
+
+1. **Payload before 3.95.0 on Postgres or SQLite, when the `COMMIT` statement itself fails**, for example with a serialization failure under `SERIALIZABLE` or a connection lost at that moment. The adapter swallows the error, `commitTransaction` resolves, and the callbacks run. Payload 3.95.0 passes the error on ([payloadcms/payload#19159](https://github.com/payloadcms/payload/pull/19159)), so the commit throws and the callbacks are dropped. MongoDB reports a failed commit on every supported version.
+2. **A transaction that ends without the wrappers seeing it**, because host code called a saved reference to the adapter's original method or ended the transaction on the database client. While callbacks are pending, the library checks every 2 seconds whether their transactions are still in the adapter's registry. For one that is gone, it can no longer tell whether it was committed. It runs the callbacks and logs a warning, because follow-up work that never runs and leaves no trace is harder to notice than work that fails on a missing document. The timer of this check does not keep the process alive. An adapter without a `sessions` registry gets no such check.
+
+Case 2 differs from the `'transaction-ended'` status of `deferUntilCommitted`, where nothing runs. There the work was never registered, and the caller is told. Here the work was accepted while the transaction was open, and no caller is waiting for an answer.
+
 ## State shared between copies of the library
 
 A bundler can evaluate the package more than once in a process, and two plugins can each bring a copy. State that one copy writes and another reads (pending after-commit work, the answer of `supportsTransactions`, the startup warning, the order of statements on a transaction) is kept on `globalThis` under the key `Symbol.for('@xtr-dev/payload-tx.sharedState.v1')`, in `WeakMap`s keyed by Payload instance. An adapter whose `commitTransaction` and `rollbackTransaction` are wrapped is marked with `Symbol.for('@xtr-dev/payload-tx.afterCommit.v1')`, so a second copy does not wrap it again.
