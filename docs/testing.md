@@ -68,4 +68,4 @@ It imports `@payloadcms/db-sqlite`, `@payloadcms/db-postgres` and `@payloadcms/d
 
 Postgres and MongoDB runs need the global setup. A SQLite run works without it.
 
-The Postgres adapter is given `lock_timeout=5000`. A write that waits on a lock held by its own request, such as a [`claimUpdate` without `req`](https://github.com/xtr-dev/payload-tx#claiming-a-document), then fails after 5 seconds with the database's reason and does not hang the test.
+The Postgres adapter is given `lock_timeout=5000`. A write that waits on a lock held by its own request, such as a [`claimUpdate` without `req`](https://github.com/xtr-dev/payload-tx#pass-req-inside-a-hook), then fails after 5 seconds with the database's reason and does not hang the test.
