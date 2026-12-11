@@ -3,6 +3,13 @@
   "schemaVersion": 2,
   "versions": [
     {
+      "version": "0.1.1",
+      "date": "2026-12-11",
+      "commit": null,
+      "breaking": false,
+      "groups": {}
+    },
+    {
       "version": "0.1.0",
       "date": "2026-12-11",
       "commit": "6ad380c",
