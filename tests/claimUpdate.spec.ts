@@ -592,6 +592,89 @@ describe.each(transactionModes)('claimUpdate $label', ({ transactions }) => {
     },
   )
 
+  // Payload reads and updates a document with drafts through its latest version, not
+  // through the row a claim changes. A claim that went through would report success, stay
+  // invisible to a read with `draft: true`, and be overwritten with the old value by the
+  // next `payload.update`.
+  it('refuses a collection with drafts before anything is written', async () => {
+    const document = await payload.create({
+      collection: 'drafted',
+      data: { _status: 'published', state: 'pending' },
+    })
+
+    const claim = claimUpdate(payload, {
+      id: document.id,
+      collection: 'drafted',
+      onlyIf: { state: 'pending' },
+      set: { state: 'running' },
+    })
+
+    await expect(claim).rejects.toThrow(
+      'claimUpdate: collection "drafted" has drafts enabled (versions.drafts)',
+    )
+    // Not the error that tells a caller to fall back to a read followed by a write: that
+    // write would go through Payload and work, and hide that the claim is not atomic.
+    await expect(claim).rejects.not.toBeInstanceOf(AtomicUpdateUnavailableError)
+    const stored = await payload.findByID({ id: document.id, collection: 'drafted' })
+    expect(stored.state).toBe('pending')
+
+    // The refusal is about the collection, so it does not depend on the document existing.
+    await expect(
+      claimUpdate(payload, { id: 'no-such-id', collection: 'drafted', set: { state: 'running' } }),
+    ).rejects.toThrow('has drafts enabled')
+  })
+
+  // Without drafts, versions are history only: Payload reads and updates the document's
+  // own row, so a claim is seen by every read and survives later updates. All it leaves
+  // out is a version of its own.
+  it('works on a collection with versions but no drafts, and creates no version', async () => {
+    const document = await payload.create({
+      collection: 'versioned',
+      data: { note: 'first', state: 'pending' },
+    })
+    const countVersions = async () =>
+      (
+        await payload.findVersions({
+          collection: 'versioned',
+          limit: 1,
+          where: { parent: { equals: document.id } },
+        })
+      ).totalDocs
+    const versionsBefore = await countVersions()
+
+    expect(
+      await claimUpdate(payload, {
+        id: document.id,
+        collection: 'versioned',
+        onlyIf: { state: 'pending' },
+        set: { state: 'running' },
+      }),
+    ).toBe(true)
+    expect(await countVersions()).toBe(versionsBefore)
+    expect(
+      (await payload.findByID({ id: document.id, collection: 'versioned', draft: true })).state,
+    ).toBe('running')
+
+    // An update of another field starts from the claimed value and keeps it, in the
+    // document and in the version the update creates.
+    const updated = await payload.update({
+      id: document.id,
+      collection: 'versioned',
+      data: { note: 'second' },
+    })
+    expect(updated).toMatchObject({ note: 'second', state: 'running' })
+    expect((await payload.findByID({ id: document.id, collection: 'versioned' })).state).toBe(
+      'running',
+    )
+    const { docs: versions } = await payload.findVersions({
+      collection: 'versioned',
+      sort: '-createdAt',
+      where: { parent: { equals: document.id } },
+    })
+    expect(versions).toHaveLength(versionsBefore + 1)
+    expect(versions[0].version).toMatchObject({ note: 'second', state: 'running' })
+  })
+
   it('says so when the adapter gives it no atomic statement', async () => {
     const unknownAdapter = { ...payload, db: { name: 'some-other-adapter' } } as unknown as Payload
     await expect(
