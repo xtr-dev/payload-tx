@@ -1,0 +1,28 @@
+# dependencies
+/node_modules
+
+/.idea/*
+
+# build output
+/dist
+*.tsbuildinfo
+
+# Coverage report of `vitest run --coverage`
+/coverage/
+
+# misc
+.DS_Store
+*.pem
+npm-debug.log*
+
+# local env files
+.env
+.env*.local
+
+# SQLite database files
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
