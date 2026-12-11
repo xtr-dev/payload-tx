@@ -4,7 +4,11 @@ Database transaction helpers for authors of Payload CMS 3 plugins, on Postgres, 
 
 A plugin usually needs two things that Payload does not offer across its supported versions:
 
-- **Claim a document.** `claimUpdate` changes a document only if it still has the values you expect, in one atomic statement, and returns whether it did. Of several workers that try to move the same export from `pending` to `running`, one gets `true` and the others get `false`. A read followed by a write lets two of them win, and so does `payload.db.updateOne({ where })` on Postgres and SQLite, where it is a select followed by an update unless you pass an option that Payload versions before 3.90 ignore. On MongoDB, a claim made inside a transaction that loses to another transaction does not return `false`: it throws a write conflict and its transaction is aborted. See [Concurrent claims](#concurrent-claims).
+- **Claim a document.** `claimUpdate` changes a document only if it still has the values you expect, in one atomic statement, and returns whether it did. Take a plugin with a `reports` collection, where each document is a report waiting to be built and has a `status`. When several workers try to move the same report from `pending` to `running`, one gets `true` and the others get `false`, so the report is built once.
+
+  Doing this by hand goes wrong: a read followed by a write lets two workers win. So does `payload.db.updateOne({ where })` on Postgres and SQLite, where it is a select followed by an update unless you pass an option that Payload versions before 3.90 ignore.
+
+  On MongoDB, a claim made inside a transaction that loses to another transaction does not return `false`: it throws a write conflict and its transaction is aborted. See [Concurrent claims](#concurrent-claims).
 - **Run work after the commit.** A hook runs inside the transaction of the operation that fired it. `deferUntilCommitted` holds work back until that transaction has committed, and drops it when the transaction is rolled back.
 
 ```ts
@@ -12,16 +16,17 @@ import type { CollectionAfterChangeHook, Payload, PayloadRequest } from 'payload
 
 import { claimUpdate, deferUntilCommitted } from '@xtr-dev/payload-tx'
 
-// In a worker: only one caller gets `true` for the same export.
-export const takeExport = (payload: Payload, id: number | string): Promise<boolean> =>
+// In a worker: of several callers, only one gets `true` for the same report (a document in `reports`).
+export const takeReport = (payload: Payload, id: number | string): Promise<boolean> =>
   claimUpdate(payload, {
-    collection: 'exports',
+    collection: 'reports',
     id,
     onlyIf: { status: 'pending' },
     set: { status: 'running' },
   })
 
-// In a hook: send the webhook once the document is stored. `sendWebhook` is yours.
+// In a hook of the `reports` collection: send a webhook once the new report is stored.
+// `sendWebhook` is your own function.
 export const afterChange: CollectionAfterChangeHook = async ({ doc, req }) => {
   const notify = (workReq: PayloadRequest) => sendWebhook(workReq.payload, doc.id)
   const deferral = await deferUntilCommitted(req.payload, req, notify)
@@ -69,7 +74,7 @@ Whether a hook runs in a transaction depends on the database and on how the host
 |---|---|---|---|---|---|
 | Postgres | Yes, unless the adapter was given `transactionOptions: false` | Atomic | `'deferred'`: work runs after the commit | Yes | None |
 | MongoDB, connected to a named replica set | Yes | Atomic | `'deferred'` | No | None |
-| MongoDB, no replica set name | No. The adapter turns transactions off and reports nothing | Atomic | `'no-transaction'`: you run the work yourself | No | Logged |
+| MongoDB, no replica set name | No. The adapter turns transactions off without saying so | Atomic | `'no-transaction'`: you run the work yourself | No | Logged |
 | SQLite | No, unless the adapter was given `transactionOptions` | Atomic | `'no-transaction'` | Yes | Logged |
 
 Which MongoDB row applies is decided by Payload's adapter after it has connected: it keeps transactions only when the MongoDB driver's client options hold a replica set name. The name comes from `?replicaSet=rs0` in the connection string. For a `mongodb+srv://` string without that parameter, the driver takes it from the `replicaSet` entry of the host's DNS TXT record, which Atlas publishes for replica set clusters. A host whose TXT record has no such entry gets the row without transactions. The SRV case was read from the adapter and driver source (driver 6.20) and not run against Atlas, so check your own setup with [`supportsTransactions(payload)`](#does-the-database-have-transactions) or the startup warning.
@@ -88,7 +93,7 @@ A plugin lists the package under `dependencies`, so the host application does no
 
 ## Quick start
 
-This plugin adds an `exports` collection. Its hook logs a line once a new export is stored, and two workers then race to claim the export.
+This example plugin adds a `reports` collection, in which each document is a report waiting to be built. Its hook logs a line once a new report is stored, and two workers then race to claim the report.
 
 1. Install the package in your plugin:
 
@@ -99,18 +104,18 @@ This plugin adds an `exports` collection. Its hook logs a line once a new export
 2. Write the plugin:
 
    ```ts
-   // exportsPlugin.ts
+   // reportsPlugin.ts
    import type { CollectionAfterChangeHook, PayloadRequest, Plugin } from 'payload'
 
    import { deferUntilCommitted, warnIfNoTransactions } from '@xtr-dev/payload-tx'
 
-   const announceExport: CollectionAfterChangeHook = async ({ doc, operation, req }) => {
+   const announceReport: CollectionAfterChangeHook = async ({ doc, operation, req }) => {
      if (operation !== 'create') {
        return doc
      }
      // Keep this short: the operation does not return until it has finished.
      const announce = async (workReq: PayloadRequest): Promise<void> => {
-       workReq.payload.logger.info(`Export ${doc.id} is stored`)
+       workReq.payload.logger.info(`Report ${doc.id} is stored`)
      }
 
      const deferral = await deferUntilCommitted(req.payload, req, announce)
@@ -121,12 +126,12 @@ This plugin adds an `exports` collection. Its hook logs a line once a new export
      return doc
    }
 
-   export const exportsPlugin = (): Plugin => (config) => ({
+   export const reportsPlugin = (): Plugin => (config) => ({
      ...config,
      collections: [
        ...(config.collections ?? []),
        {
-         slug: 'exports',
+         slug: 'reports',
          fields: [
            {
              name: 'status',
@@ -135,45 +140,45 @@ This plugin adds an `exports` collection. Its hook logs a line once a new export
              options: ['pending', 'running', 'done'],
            },
          ],
-         hooks: { afterChange: [announceExport] },
+         hooks: { afterChange: [announceReport] },
        },
      ],
      onInit: async (payload) => {
        await config.onInit?.(payload)
-       await warnIfNoTransactions(payload, { plugin: 'my-exports-plugin' })
+       await warnIfNoTransactions(payload, { plugin: 'my-reports-plugin' })
      },
    })
    ```
 
-3. Add `exportsPlugin()` to the `plugins` of a Payload config. Create an export with the Local API and let two callers claim it at the same time:
+3. Add `reportsPlugin()` to the `plugins` of a Payload config. Create a report with the Local API and let two callers claim it at the same time:
 
    ```ts
    import { claimUpdate } from '@xtr-dev/payload-tx'
 
-   const created = await payload.create({ collection: 'exports', data: {} })
+   const created = await payload.create({ collection: 'reports', data: {} })
 
    const claim = () =>
      claimUpdate(payload, {
-       collection: 'exports',
+       collection: 'reports',
        id: created.id,
        onlyIf: { status: 'pending' },
        set: { status: 'running' },
      })
    console.log('claims:', await Promise.all([claim(), claim()]))
 
-   const stored = await payload.findByID({ collection: 'exports', id: created.id })
+   const stored = await payload.findByID({ collection: 'reports', id: created.id })
    console.log('stored:', stored.status)
    ```
 
 4. Read the output (timestamps left out here). On Postgres, and on MongoDB with an ObjectId in place of `1`:
 
    ```
-   INFO: Export 1 is stored
+   INFO: Report 1 is stored
    claims: [ true, false ]
    stored: running
    ```
 
-   On SQLite the same three lines follow a startup warning, because the database has no transactions: `WARN: Writes spanning several documents are not atomic on this database (SQLite). Reported for: my-exports-plugin. Set PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING=true to silence this warning.`
+   On SQLite the same three lines follow a startup warning, because the database has no transactions: `WARN: Writes spanning several documents are not atomic on this database (SQLite). Reported for: my-reports-plugin. Set PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING=true to silence this warning.`
 
 One claim wins on every database, because these claims run outside a transaction.
 
@@ -365,7 +370,7 @@ const req = await createLocalReq({}, payload)
 // `null` on a database without transactions.
 const transactionID = (await payload.db.beginTransaction())!
 req.transactionID = transactionID
-await payload.create({ collection: 'exports', data: {}, req })
+await payload.create({ collection: 'reports', data: {}, req })
 
 const deferral = await deferUntilCommitted(payload, req, (workReq) => notify(workReq))
 await payload.db.commitTransaction(transactionID)
@@ -435,14 +440,14 @@ Pending work exists only in the memory of the process. When the process exits or
 Keep deferred work short. For work that must happen, or that takes long, defer only the step that queues a job with Payload's job queue, and let a worker do the rest:
 
 ```ts
-const queueExport = async (workReq: PayloadRequest): Promise<void> => {
-  // `runExport` is a task from the `jobs.tasks` of the Payload config.
-  await workReq.payload.jobs.queue({ task: 'runExport', input: { exportId: doc.id }, req: workReq })
+const queueReport = async (workReq: PayloadRequest): Promise<void> => {
+  // `buildReport` is a task from the `jobs.tasks` of the Payload config.
+  await workReq.payload.jobs.queue({ task: 'buildReport', input: { reportId: doc.id }, req: workReq })
 }
 
-const deferral = await deferUntilCommitted(req.payload, req, queueExport)
+const deferral = await deferUntilCommitted(req.payload, req, queueReport)
 if (deferral.status === 'no-transaction') {
-  await queueExport(req)
+  await queueReport(req)
 }
 ```
 
@@ -483,7 +488,7 @@ Both functions resolve with whether the database has transactions. `supportsTran
 | SQLite | Writes spanning several documents are not atomic on this database (SQLite). |
 | Anything else, such as Postgres or MongoDB with `transactionOptions: false` | The database adapter "postgres" is running without transactions, so writes spanning several documents are not atomic on this database. |
 
-Every warning ends with the plugins it is about and how to turn it off: `Reported for: my-exports-plugin. Set PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING=true to silence this warning.`
+Every warning ends with the plugins it is about and how to turn it off: `Reported for: my-reports-plugin. Set PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING=true to silence this warning.`
 
 - The warning is logged once per Payload instance per process, even when several plugins call. It names the plugin whose call started the check and the plugins that called before the check had finished. Plugins that call later are not named.
 - A host that runs without transactions on purpose sets the environment variable `PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING` to `true` or `1`. The functions still return `false`.
