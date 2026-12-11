@@ -1,0 +1,230 @@
+name: CI
+
+# Runs the checks a release depends on (typecheck, lint, tests, packed build) on
+# every PR into main and on pushes to main, so a PR that breaks them is caught
+# before merge rather than at publish time.
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+# A new push supersedes the run still going for the previous commit.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # MongoDB server version that mongodb-memory-server downloads for the in-memory run.
+  # Pinned so the cached binary below stays valid until this line changes.
+  MONGOMS_VERSION: 7.0.14
+  # The oldest Payload the library supports; keep equal to the lower bound of
+  # peerDependencies.payload in package.json. The "oldest supported Payload" jobs install
+  # it over the locked versions.
+  MIN_PAYLOAD_VERSION: 3.37.0
+
+jobs:
+  check:
+    name: ${{ matrix.task.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        task:
+          - name: Typecheck
+            run: pnpm typecheck
+          - name: Lint
+            run: pnpm lint
+          - name: Test (SQLite)
+            run: pnpm test
+          # The lockfile has the newest Payload the library is developed on. The helpers
+          # read database adapter internals that differ between releases, so the same
+          # checks also run on the oldest Payload the peer range allows. The typecheck is
+          # part of it because the library compiles against Payload's types.
+          - name: Test (SQLite, oldest supported Payload)
+            run: pnpm typecheck && pnpm test
+            oldestPayload: true
+          # The replica set that `globalSetup` starts with mongodb-memory-server when no
+          # DATABASE_URI is given. This is also the MongoDB run of the release workflow,
+          # which has no database services.
+          - name: Test (MongoDB, in-memory replica set)
+            run: pnpm test:mongo
+            mongodbMemoryServer: true
+          - name: Build and verify packed exports
+            run: pnpm test:pack
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Saves downloading the MongoDB server binary (about 100 MB) on every run.
+      - name: Cache MongoDB binary
+        if: matrix.task.mongodbMemoryServer
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/mongodb-binaries
+          key: mongodb-binaries-${{ runner.os }}-${{ env.MONGOMS_VERSION }}
+
+      - name: Install the oldest supported Payload
+        if: matrix.task.oldestPayload
+        run: >-
+          pnpm add -D
+          payload@${{ env.MIN_PAYLOAD_VERSION }}
+          @payloadcms/db-mongodb@${{ env.MIN_PAYLOAD_VERSION }}
+          @payloadcms/db-postgres@${{ env.MIN_PAYLOAD_VERSION }}
+          @payloadcms/db-sqlite@${{ env.MIN_PAYLOAD_VERSION }}
+
+      - name: ${{ matrix.task.name }}
+        run: ${{ matrix.task.run }}
+        env:
+          # Where mongodb-memory-server keeps its download; only the in-memory run uses it.
+          MONGOMS_DOWNLOAD_DIR: ${{ runner.temp }}/mongodb-binaries
+
+  # The same tests on a Postgres server, on the locked Payload and on the oldest supported
+  # one. Postgres is the adapter that runs every Payload operation in a transaction, and a
+  # transaction's writes are invisible to other connections until it commits, so this is
+  # where a statement sent outside the request's transaction shows up: it does not see the
+  # request's own writes, or waits on a lock. It is a job of its own because only these
+  # runs need the database service.
+  postgres:
+    name: ${{ matrix.task.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        task:
+          - name: Test (Postgres)
+          - name: Test (Postgres, oldest supported Payload)
+            oldestPayload: true
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        # Holds the steps back until the server accepts connections.
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Keep the package list equal to the one in the check job above.
+      - name: Install the oldest supported Payload
+        if: matrix.task.oldestPayload
+        run: >-
+          pnpm add -D
+          payload@${{ env.MIN_PAYLOAD_VERSION }}
+          @payloadcms/db-mongodb@${{ env.MIN_PAYLOAD_VERSION }}
+          @payloadcms/db-postgres@${{ env.MIN_PAYLOAD_VERSION }}
+          @payloadcms/db-sqlite@${{ env.MIN_PAYLOAD_VERSION }}
+
+      - name: ${{ matrix.task.name }}
+        run: pnpm test:postgres
+        env:
+          # Only used to reach the server: the tests create their own databases on it and
+          # the global setup drops them afterwards.
+          DATABASE_URI: postgres://postgres:postgres@127.0.0.1:5432/postgres
+
+  # The same tests on a MongoDB server that runs as a replica set, on the locked Payload
+  # and on the oldest supported one. A replica set is what makes Payload's MongoDB adapter
+  # use transactions, and MongoDB is the one database that answers concurrent commands on
+  # a single transaction with an error.
+  mongodb:
+    name: ${{ matrix.task.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        task:
+          - name: Test (MongoDB)
+          - name: Test (MongoDB, oldest supported Payload)
+            oldestPayload: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Keep the package list equal to the one in the check job above.
+      - name: Install the oldest supported Payload
+        if: matrix.task.oldestPayload
+        run: >-
+          pnpm add -D
+          payload@${{ env.MIN_PAYLOAD_VERSION }}
+          @payloadcms/db-mongodb@${{ env.MIN_PAYLOAD_VERSION }}
+          @payloadcms/db-postgres@${{ env.MIN_PAYLOAD_VERSION }}
+          @payloadcms/db-sqlite@${{ env.MIN_PAYLOAD_VERSION }}
+
+      # Not a service container: the server has to be started with --replSet, which a
+      # service's options cannot pass to the image's command. The member is registered as
+      # 127.0.0.1:27017, the address the tests reach it at, because the driver connects to
+      # the members the set reports.
+      - name: Start a MongoDB replica set
+        run: |
+          docker run -d --name mongodb -p 127.0.0.1:27017:27017 mongo:7 --replSet rs0 --bind_ip_all
+          for attempt in $(seq 1 60); do
+            if docker exec mongodb mongosh --quiet --eval '
+              try { rs.status() } catch (error) { rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "127.0.0.1:27017" }] }) }
+              if (!db.hello().isWritablePrimary) { quit(1) }
+            ' > /dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "MongoDB did not become the primary of its replica set" >&2
+          docker logs mongodb | tail -n 50 >&2
+          exit 1
+
+      - name: ${{ matrix.task.name }}
+        run: pnpm test:mongo
+        env:
+          # `replicaSet` is required: without it the adapter turns transactions off,
+          # whatever the server supports. The global setup refuses such a URL, and the
+          # suite checks that every instance really has transactions.
+          DATABASE_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0

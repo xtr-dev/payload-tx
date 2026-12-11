@@ -1,0 +1,500 @@
+import type { Payload } from 'payload'
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { AtomicUpdateUnavailableError, claimUpdate } from '../src/index.js'
+import { testAdapterName } from '../src/testing/index.js'
+import { startPayload, stopPayload, transactionModes } from './helpers/testPayload.js'
+
+const adapter = testAdapterName()
+const isSql = adapter !== 'mongodb'
+
+type Task = {
+  attempts?: null | number
+  firedAt?: null | string
+  id: number | string
+  locked?: boolean | null
+  note?: null | string
+  owner?: null | string
+  status?: null | string
+  updatedAt: string
+}
+
+describe.each(transactionModes)('claimUpdate $label', ({ transactions }) => {
+  let payload: Payload
+
+  beforeAll(async () => {
+    payload = await startPayload({ name: `claim-${transactions}`, transactions })
+  })
+  afterAll(() => stopPayload(payload))
+
+  const createTask = async (data: Partial<Task> = {}): Promise<Task> =>
+    (await payload.create({ collection: 'tasks', data, depth: 0 })) as unknown as Task
+
+  const readTask = async (id: number | string): Promise<Task> =>
+    (await payload.findByID({ id, collection: 'tasks', depth: 0 })) as unknown as Task
+
+  it('changes the document when the condition holds, and only then', async () => {
+    const task = await createTask({ note: 'keep me', owner: 'nobody', status: 'pending' })
+
+    const first = await claimUpdate(payload, {
+      id: task.id,
+      collection: 'tasks',
+      onlyIf: { status: 'pending' },
+      set: { owner: 'worker-1', status: 'running' },
+    })
+    const second = await claimUpdate(payload, {
+      id: task.id,
+      collection: 'tasks',
+      onlyIf: { status: 'pending' },
+      set: { owner: 'worker-2', status: 'running' },
+    })
+
+    expect(first).toBe(true)
+    expect(second).toBe(false)
+    // Fields that were not named keep their value.
+    expect(await readTask(task.id)).toMatchObject({
+      note: 'keep me',
+      owner: 'worker-1',
+      status: 'running',
+    })
+  })
+
+  it('requires every condition to hold', async () => {
+    const task = await createTask({ attempts: 2, locked: false, status: 'pending' })
+
+    expect(
+      await claimUpdate(payload, {
+        id: task.id,
+        collection: 'tasks',
+        onlyIf: { attempts: 3, locked: false, status: 'pending' },
+        set: { locked: true },
+      }),
+    ).toBe(false)
+    expect((await readTask(task.id)).locked).toBe(false)
+
+    expect(
+      await claimUpdate(payload, {
+        id: task.id,
+        collection: 'tasks',
+        onlyIf: { attempts: 2, locked: false, status: 'pending' },
+        set: { attempts: 3, locked: true },
+      }),
+    ).toBe(true)
+    expect(await readTask(task.id)).toMatchObject({ attempts: 3, locked: true, status: 'pending' })
+  })
+
+  it('returns false for a document that does not exist', async () => {
+    const task = await createTask()
+    await payload.delete({ id: task.id, collection: 'tasks' })
+
+    expect(
+      await claimUpdate(payload, { id: task.id, collection: 'tasks', set: { status: 'done' } }),
+    ).toBe(false)
+  })
+
+  it('only requires the document to exist when there is no condition', async () => {
+    const task = await createTask({ status: 'pending' })
+
+    expect(
+      await claimUpdate(payload, { id: task.id, collection: 'tasks', set: { status: 'done' } }),
+    ).toBe(true)
+    expect((await readTask(task.id)).status).toBe('done')
+  })
+
+  it('matches an empty field with null, and can empty a field', async () => {
+    const task = await createTask({ status: 'pending' })
+    const firedAt = new Date('2026-03-04T05:06:07.089Z')
+
+    // Never set: on MongoDB the property is not stored at all.
+    expect(
+      await claimUpdate(payload, {
+        id: task.id,
+        collection: 'tasks',
+        onlyIf: { firedAt: null, owner: null },
+        set: { firedAt },
+      }),
+    ).toBe(true)
+    expect(
+      await claimUpdate(payload, {
+        id: task.id,
+        collection: 'tasks',
+        onlyIf: { firedAt: null },
+        set: { firedAt },
+      }),
+    ).toBe(false)
+    expect((await readTask(task.id)).firedAt).toBe(firedAt.toISOString())
+
+    expect(
+      await claimUpdate(payload, {
+        id: task.id,
+        collection: 'tasks',
+        onlyIf: { firedAt },
+        set: { firedAt: null },
+      }),
+    ).toBe(true)
+    expect((await readTask(task.id)).firedAt ?? null).toBeNull()
+    // Explicitly null now, which the same condition matches as well.
+    expect(
+      await claimUpdate(payload, {
+        id: task.id,
+        collection: 'tasks',
+        onlyIf: { firedAt: null },
+        set: { owner: 'x' },
+      }),
+    ).toBe(true)
+  })
+
+  it('replaces a date only for the caller that read the current one', async () => {
+    const stored = '2026-01-02T03:04:05.678Z'
+    const task = await createTask({ firedAt: stored })
+    const next = new Date('2026-01-02T04:00:00.000Z')
+
+    // A date written by Payload itself is matched, given as a Date or as text in any
+    // notation of the same moment.
+    expect(
+      await claimUpdate(payload, {
+        id: task.id,
+        collection: 'tasks',
+        onlyIf: { firedAt: new Date('2026-01-02T03:04:05.679Z') },
+        set: { firedAt: next },
+      }),
+    ).toBe(false)
+    expect(
+      await claimUpdate(payload, {
+        id: task.id,
+        collection: 'tasks',
+        onlyIf: { firedAt: '2026-01-02T04:04:05.678+01:00' },
+        set: { firedAt: next },
+      }),
+    ).toBe(true)
+    expect(
+      await claimUpdate(payload, {
+        id: task.id,
+        collection: 'tasks',
+        onlyIf: { firedAt: stored },
+        set: { firedAt: next },
+      }),
+    ).toBe(false)
+    expect((await readTask(task.id)).firedAt).toBe(next.toISOString())
+  })
+
+  it('writes text as it is given, whatever characters it holds', async () => {
+    const awkward = `O'Brien \\ "quoted" -- ; DROP TABLE tasks; 'x' \\' $1 %s`
+    const task = await createTask({ owner: 'plain' })
+
+    expect(
+      await claimUpdate(payload, {
+        id: task.id,
+        collection: 'tasks',
+        onlyIf: { owner: 'plain' },
+        set: { owner: awkward },
+      }),
+    ).toBe(true)
+    expect((await readTask(task.id)).owner).toBe(awkward)
+    expect(
+      await claimUpdate(payload, {
+        id: task.id,
+        collection: 'tasks',
+        onlyIf: { owner: awkward },
+        set: { note: 'matched' },
+      }),
+    ).toBe(true)
+    expect((await readTask(task.id)).note).toBe('matched')
+  })
+
+  it('moves updatedAt like any other write, unless it is given a value', async () => {
+    const task = await createTask({ status: 'pending' })
+    const before = new Date(task.updatedAt).getTime()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    await claimUpdate(payload, { id: task.id, collection: 'tasks', set: { status: 'running' } })
+    const afterClaim = new Date((await readTask(task.id)).updatedAt).getTime()
+    expect(afterClaim).toBeGreaterThan(before)
+
+    const fixed = new Date('2020-02-02T02:02:02.020Z')
+    await claimUpdate(payload, {
+      id: task.id,
+      collection: 'tasks',
+      set: { status: 'done', updatedAt: fixed },
+    })
+    expect((await readTask(task.id)).updatedAt).toBe(fixed.toISOString())
+  })
+
+  it('lets exactly one of several simultaneous callers win', async () => {
+    const task = await createTask({ status: 'pending' })
+    const callers = Array.from({ length: 12 }, (_, index) => `worker-${index}`)
+
+    const results = await Promise.all(
+      callers.map((owner) =>
+        claimUpdate(payload, {
+          id: task.id,
+          collection: 'tasks',
+          onlyIf: { status: 'pending' },
+          set: { owner, status: 'running' },
+        }),
+      ),
+    )
+
+    const winners = callers.filter((_, index) => results[index])
+    expect(winners).toHaveLength(1)
+    expect(await readTask(task.id)).toMatchObject({ owner: winners[0], status: 'running' })
+  })
+
+  it('finds a collection whose table has a custom name, and one without timestamps', async () => {
+    const thing = await payload.create({ collection: 'renamed-things', data: { state: 'new' } })
+
+    expect(
+      await claimUpdate(payload, {
+        id: thing.id,
+        collection: 'renamed-things',
+        onlyIf: { state: 'new' },
+        set: { state: 'taken' },
+      }),
+    ).toBe(true)
+    expect(
+      await claimUpdate(payload, {
+        id: thing.id,
+        collection: 'renamed-things',
+        onlyIf: { state: 'new' },
+        set: { state: 'taken' },
+      }),
+    ).toBe(false)
+    expect((await payload.findByID({ id: thing.id, collection: 'renamed-things' })).state).toBe(
+      'taken',
+    )
+  })
+
+  it.runIf(transactions)('joins the transaction of the request it is given', async () => {
+    const committed = await createTask({ status: 'pending' })
+
+    const transactionID = (await payload.db.beginTransaction())!
+    const req = { transactionID }
+    // Created inside the transaction: only a statement that joins it can see this task,
+    // and on Postgres a statement outside it would wait for the row lock taken below.
+    const uncommitted = (await payload.create({
+      collection: 'tasks',
+      data: { status: 'pending' },
+      req,
+    })) as unknown as Task
+    await payload.update({
+      id: committed.id,
+      collection: 'tasks',
+      data: { note: 'locked by the transaction' },
+      req,
+    })
+
+    expect(
+      await claimUpdate(payload, {
+        id: uncommitted.id,
+        collection: 'tasks',
+        onlyIf: { status: 'pending' },
+        req,
+        set: { status: 'running' },
+      }),
+    ).toBe(true)
+    expect(
+      await claimUpdate(payload, {
+        id: committed.id,
+        collection: 'tasks',
+        onlyIf: { status: 'pending' },
+        req,
+        set: { status: 'running' },
+      }),
+    ).toBe(true)
+    // Visible to the transaction itself.
+    expect(
+      ((await payload.findByID({ id: committed.id, collection: 'tasks', req })) as unknown as Task)
+        .status,
+    ).toBe('running')
+
+    await payload.db.rollbackTransaction(transactionID)
+
+    // The claim was part of the transaction, so the rollback undid it.
+    expect((await readTask(committed.id)).status).toBe('pending')
+    expect(
+      await claimUpdate(payload, {
+        id: committed.id,
+        collection: 'tasks',
+        onlyIf: { status: 'pending' },
+        set: { status: 'running' },
+      }),
+    ).toBe(true)
+  })
+
+  it.runIf(transactions)('keeps a claim made in a transaction that commits', async () => {
+    const task = await createTask({ status: 'pending' })
+    const transactionID = (await payload.db.beginTransaction())!
+
+    expect(
+      await claimUpdate(payload, {
+        id: task.id,
+        collection: 'tasks',
+        onlyIf: { status: 'pending' },
+        req: { transactionID },
+        set: { status: 'running' },
+      }),
+    ).toBe(true)
+    await payload.db.commitTransaction(transactionID)
+
+    expect((await readTask(task.id)).status).toBe('running')
+  })
+
+  // Two transactions that claim the same document cannot both hold it. Postgres makes
+  // the second wait for the first and then re-checks the condition; MongoDB refuses the
+  // second with a write conflict straight away. Either way only one caller is told it
+  // won. SQLite allows one writing transaction per database at a time, so the second
+  // would wait for the first to end, which this test only does afterwards.
+  it.runIf(transactions && adapter !== 'sqlite')(
+    'lets one of two transactions win a claim on the same document',
+    async () => {
+      const task = await createTask({ status: 'pending' })
+      const claimIn = (transactionID: number | string, owner: string) =>
+        claimUpdate(payload, {
+          id: task.id,
+          collection: 'tasks',
+          onlyIf: { status: 'pending' },
+          req: { transactionID },
+          set: { owner, status: 'running' },
+        })
+      const first = (await payload.db.beginTransaction())!
+      const second = (await payload.db.beginTransaction())!
+
+      expect(await claimIn(first, 'first')).toBe(true)
+      const outcomeOfSecond = claimIn(second, 'second').then(
+        (won) => (won ? 'won' : 'lost'),
+        () => 'refused',
+      )
+      // Give the second claim time to reach the database before the first commits.
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      await payload.db.commitTransaction(first)
+
+      expect(await outcomeOfSecond).toBe(adapter === 'postgres' ? 'lost' : 'refused')
+      await payload.db.rollbackTransaction(second)
+      expect(await readTask(task.id)).toMatchObject({ owner: 'first', status: 'running' })
+    },
+  )
+
+  it('commits on its own when the request carries something that is not an open transaction', async () => {
+    const task = await createTask({ status: 'pending' })
+
+    for (const [index, transactionID] of [
+      {},
+      Promise.resolve(null),
+      'ended-transaction',
+    ].entries()) {
+      expect(
+        await claimUpdate(payload, {
+          id: task.id,
+          collection: 'tasks',
+          onlyIf: { attempts: index === 0 ? null : index },
+          req: { payload, transactionID: transactionID as never },
+          set: { attempts: index + 1 },
+        }),
+      ).toBe(true)
+    }
+    expect((await readTask(task.id)).attempts).toBe(3)
+  })
+
+  it('refuses fields and values it cannot handle the same way on every adapter', async () => {
+    const task = await createTask()
+    const claim = (set: Record<string, unknown>, onlyIf: Record<string, unknown> = {}) =>
+      claimUpdate(payload, {
+        id: task.id,
+        collection: 'tasks',
+        onlyIf: onlyIf as never,
+        set: set as never,
+      })
+
+    await expect(claim({})).rejects.toThrow(/at least one field/)
+    await expect(claim({ missing: 1 })).rejects.toThrow(/no top-level field "missing"/)
+    await expect(claim({ status: 'done' }, { count: 1 })).rejects.toThrow(
+      /no top-level field "count"/,
+    )
+    await expect(claim({ title: 'localized' })).rejects.toThrow(/cannot be used/)
+    await expect(claim({ labels: 'many' })).rejects.toThrow(/cannot be used/)
+    await expect(claim({ details: 'group' })).rejects.toThrow(/cannot be used/)
+    await expect(claim({ post: 1 })).rejects.toThrow(/cannot be used/)
+    await expect(claim({ id: 5 })).rejects.toThrow(/cannot be used|no top-level field/)
+    await expect(claim({ attempts: '3' })).rejects.toThrow(/takes a finite number/)
+    await expect(claim({ attempts: Number.NaN })).rejects.toThrow(/takes a finite number/)
+    await expect(claim({ locked: 'yes' })).rejects.toThrow(/takes a boolean/)
+    await expect(claim({ status: 1 })).rejects.toThrow(/takes a string/)
+    await expect(claim({ firedAt: 'not a date' })).rejects.toThrow(/takes a Date/)
+    await expect(claim({ status: 'done' }, { status: undefined })).rejects.toThrow(/takes a string/)
+    await expect(
+      claimUpdate(payload, {
+        id: task.id,
+        collection: 'no-such-collection',
+        set: { status: 'done' },
+      }),
+    ).rejects.toThrow(/unknown collection/)
+
+    expect((await readTask(task.id)).status).toBe('pending')
+  })
+
+  it.runIf(isSql)('refuses an id that could change the statement', async () => {
+    await expect(
+      claimUpdate(payload, { id: "1' OR '1'='1", collection: 'tasks', set: { status: 'done' } }),
+    ).rejects.toThrow(/Unexpected document id/)
+  })
+
+  it('says so when the adapter gives it no atomic statement', async () => {
+    const unknownAdapter = { ...payload, db: { name: 'some-other-adapter' } } as unknown as Payload
+    await expect(
+      claimUpdate(unknownAdapter, { id: 1, collection: 'tasks', set: { status: 'done' } }),
+    ).rejects.toBeInstanceOf(AtomicUpdateUnavailableError)
+  })
+
+  // The table and its columns come from the Drizzle adapter's `tableNameMap` and `tables`,
+  // which are not public API. Without them there is no statement, and saying so beats
+  // guessing a table name.
+  it.runIf(isSql)('says so when the adapter no longer exposes the table or column', async () => {
+    const db = payload.db as unknown as {
+      tableNameMap: Map<string, string>
+      tables: Record<string, unknown>
+    }
+    const withoutTable = {
+      ...payload,
+      db: { ...db, tableNameMap: new Map<string, string>() },
+    } as unknown as Payload
+    await expect(
+      claimUpdate(withoutTable, { id: 1, collection: 'tasks', set: { status: 'done' } }),
+    ).rejects.toBeInstanceOf(AtomicUpdateUnavailableError)
+
+    const tableName = db.tableNameMap.get('tasks')!
+    const { status: _status, ...otherColumns } = db.tables[tableName] as Record<string, unknown>
+    const withoutColumn = {
+      ...payload,
+      db: { ...db, tables: { ...db.tables, [tableName]: otherColumns } },
+    } as unknown as Payload
+    await expect(
+      claimUpdate(withoutColumn, { id: 1, collection: 'tasks', set: { status: 'done' } }),
+    ).rejects.toBeInstanceOf(AtomicUpdateUnavailableError)
+  })
+})
+
+// A Postgres schema other than the default one has to be named in the statement.
+describe.runIf(adapter === 'postgres')('claimUpdate in a custom Postgres schema', () => {
+  let payload: Payload
+
+  beforeAll(async () => {
+    payload = await startPayload({ name: 'claim-schema', postgres: { schemaName: 'tenant_a' } })
+  })
+  afterAll(() => stopPayload(payload))
+
+  it('updates the table in that schema', async () => {
+    const task = await payload.create({ collection: 'tasks', data: { status: 'pending' } })
+    const claim = () =>
+      claimUpdate(payload, {
+        id: task.id,
+        collection: 'tasks',
+        onlyIf: { status: 'pending' },
+        set: { status: 'running' },
+      })
+
+    expect(await claim()).toBe(true)
+    expect(await claim()).toBe(false)
+    expect((await payload.findByID({ id: task.id, collection: 'tasks' })).status).toBe('running')
+  })
+})
