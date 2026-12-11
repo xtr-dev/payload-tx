@@ -1,0 +1,126 @@
+{
+  "name": "@xtr-dev/payload-tx",
+  "version": "0.1.0",
+  "description": "Database transaction helpers for Payload CMS 3 plugins: open-transaction check, session lookup, atomic conditional updates and after-commit callbacks",
+  "license": "MIT",
+  "author": "XTR Development",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xtr-dev/payload-tx.git"
+  },
+  "bugs": {
+    "url": "https://github.com/xtr-dev/payload-tx/issues"
+  },
+  "homepage": "https://github.com/xtr-dev/payload-tx#readme",
+  "keywords": [
+    "payload",
+    "payloadcms",
+    "transactions",
+    "plugin"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./testing": {
+      "import": "./src/testing/index.ts",
+      "types": "./src/testing/index.ts",
+      "default": "./src/testing/index.ts"
+    }
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "pnpm build:types && pnpm build:swc",
+    "build:swc": "swc ./src -d ./dist --config-file .swcrc --strip-leading-paths",
+    "build:types": "tsc -p tsconfig.build.json",
+    "clean": "rimraf {dist,*.tsbuildinfo}",
+    "lint": "eslint",
+    "lint:fix": "eslint ./src --fix",
+    "prepublishOnly": "pnpm clean && pnpm build",
+    "test": "vitest run",
+    "test:mongo": "cross-env DATABASE_ADAPTER=mongodb vitest run",
+    "test:postgres": "cross-env DATABASE_ADAPTER=postgres vitest run",
+    "test:pack": "pnpm build && sh scripts/verify-packed-exports.sh",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "to-snake-case": "1.0.0"
+  },
+  "devDependencies": {
+    "@payloadcms/db-mongodb": "3.96.0",
+    "@payloadcms/db-postgres": "3.96.0",
+    "@payloadcms/db-sqlite": "3.96.0",
+    "@payloadcms/eslint-config": "3.9.0",
+    "@swc/cli": "0.6.0",
+    "@swc/core": "^1.15.0",
+    "@types/node": "^22.5.4",
+    "cross-env": "^7.0.3",
+    "eslint": "^9.23.0",
+    "graphql": "^16.8.1",
+    "mongodb-memory-server": "10.1.4",
+    "payload": "3.96.0",
+    "prettier": "^3.4.2",
+    "rimraf": "3.0.2",
+    "typescript": "5.7.3",
+    "vitest": "^4.1.12"
+  },
+  "peerDependencies": {
+    "@payloadcms/db-mongodb": "^3.37.0",
+    "@payloadcms/db-postgres": "^3.37.0",
+    "@payloadcms/db-sqlite": "^3.37.0",
+    "mongodb-memory-server": ">=10",
+    "payload": "^3.37.0"
+  },
+  "peerDependenciesMeta": {
+    "@payloadcms/db-mongodb": {
+      "optional": true
+    },
+    "@payloadcms/db-postgres": {
+      "optional": true
+    },
+    "@payloadcms/db-sqlite": {
+      "optional": true
+    },
+    "mongodb-memory-server": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": "^18.20.2 || >=20.9.0",
+    "pnpm": "^9 || ^10"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "import": "./dist/index.js",
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./testing": {
+        "import": "./dist/testing/index.js",
+        "types": "./dist/testing/index.d.ts",
+        "default": "./dist/testing/index.js"
+      }
+    },
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "access": "public"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "sharp",
+      "esbuild",
+      "unrs-resolver",
+      "mongodb-memory-server"
+    ]
+  },
+  "registry": "https://registry.npmjs.org/",
+  "packageManager": "pnpm@10.12.4+sha512.5ea8b0deed94ed68691c9bad4c955492705c5eeb8a87ef86bc62c74a26b037b08ff9570f108b2e4dbd1dd1a9186fea925e527f141c648e85af45631074680184"
+}
