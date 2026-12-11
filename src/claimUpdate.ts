@@ -199,6 +199,9 @@ const resolveFields = (
  * write, unless `set` gives it a value.
  *
  * What goes wrong, the same on every adapter:
+ * - a collection with drafts (`versions.drafts`) throws an `Error` before the database is
+ *   touched, because Payload would write the old value back on the next update. A
+ *   collection with versions but no drafts is accepted;
  * - a field or value `claimUpdate` cannot handle (an unknown, localized or nested field, a
  *   value of the wrong type, a value outside a select's options) throws before the
  *   database is touched;
@@ -216,6 +219,21 @@ export const claimUpdate = async (
   const collectionConfig = payload.collections[collection]?.config
   if (!collectionConfig) {
     throw new Error(`claimUpdate: unknown collection "${collection}"`)
+  }
+  // With drafts, Payload reads a document for `draft: true` and for the start of every
+  // update from its latest version, which lives in the versions table. A statement on the
+  // collection's own table leaves that version alone, so the claim would report success
+  // while draft reads keep the old value and the next `payload.update` writes it back.
+  // This is a plain `Error` and not `AtomicUpdateUnavailableError`, because callers catch
+  // that class to fall back to a read followed by a write: the fallback would quietly give
+  // up the one-winner guarantee, or repeat the same lost write through `payload.db`, for a
+  // collection whose configuration has to change instead. Versions without drafts are not
+  // refused: there Payload works from the document's own row, and the claim only lacks a
+  // version of its own.
+  if (collectionConfig.versions?.drafts) {
+    throw new Error(
+      `claimUpdate: collection "${collection}" has drafts enabled (versions.drafts) and cannot be claimed on. Payload reads and updates such a document through its latest version, which a direct write to the collection's table does not change, so the next update would write the old value back. Keep the claimed fields in a collection without drafts.`,
+    )
   }
 
   const changes = resolveFields(payload, collection, set)

@@ -80,6 +80,29 @@ const customs: CollectionConfig = {
   ],
 }
 
+/**
+ * A collection with drafts. Payload reads and updates such a document through its latest
+ * version, which a statement on the collection's own table does not change.
+ */
+const drafted: CollectionConfig = {
+  slug: 'drafted',
+  fields: [
+    { name: 'state', type: 'text' },
+    { name: 'note', type: 'text' },
+  ],
+  versions: { drafts: true },
+}
+
+/** A collection that keeps versions as history only: without drafts, and so without `_status`. */
+const versioned: CollectionConfig = {
+  slug: 'versioned',
+  fields: [
+    { name: 'state', type: 'text' },
+    { name: 'note', type: 'text' },
+  ],
+  versions: true,
+}
+
 export interface TestPayloadOptions extends Omit<TestDatabaseAdapterArgs, 'name'> {
   /**
    * A database adapter to use instead of the one `testDatabaseAdapter` builds, for a
@@ -110,6 +133,8 @@ export const startPayload = async ({
       tasks,
       renamed,
       customs,
+      drafted,
+      versioned,
     ],
     db: db ?? testDatabaseAdapter({ name, ...database }),
     localization: { defaultLocale: 'en', locales: ['en', 'nl'] },
