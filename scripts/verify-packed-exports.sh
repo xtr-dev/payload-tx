@@ -65,7 +65,7 @@ node --input-type=module --eval '
 
   // A spot check that the entry points carry what they are documented to export.
   const expectedExports = [
-    ["claimUpdate", "getTransactionID", "runAfterCommit", "withoutTransaction", "executeSqlUpdate"],
+    ["claimUpdate", "getTransactionID", "runAfterCommit", "deferUntilCommitted", "withoutTransaction", "executeSqlUpdate", "sqlLiteral", "TransactionNotOpenError"],
     ["globalSetup", "testDatabaseAdapter", "expectTransactions"],
   ]
   modules.forEach((module, index) => {

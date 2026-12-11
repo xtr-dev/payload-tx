@@ -49,3 +49,14 @@ export const isMongooseAdapter = (db: AdapterInternals): boolean => db.name === 
  */
 export const hasSessionRegistry = (db: AdapterInternals): boolean =>
   Boolean(db.sessions) && typeof db.sessions === 'object'
+
+/** The SQL dialects of Payload's Drizzle adapters. */
+export type SqlDialect = 'postgres' | 'sqlite'
+
+/**
+ * Which SQL dialect the adapter's database speaks, or `undefined` when it is not one of
+ * Payload's Drizzle adapters. The Postgres adapters (node-postgres, Vercel Postgres) all
+ * call themselves `postgres` and the SQLite ones (libSQL, D1) `sqlite`.
+ */
+export const sqlDialect = (db: AdapterInternals): SqlDialect | undefined =>
+  db.name === 'postgres' || db.name === 'sqlite' ? db.name : undefined

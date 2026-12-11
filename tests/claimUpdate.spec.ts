@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { AtomicUpdateUnavailableError, claimUpdate } from '../src/index.js'
 import { testAdapterName } from '../src/testing/index.js'
-import { startPayload, stopPayload, transactionModes } from './helpers/testPayload.js'
+import { rawRows, startPayload, stopPayload, transactionModes } from './helpers/testPayload.js'
 
 const adapter = testAdapterName()
 const isSql = adapter !== 'mongodb'
@@ -150,8 +150,6 @@ describe.each(transactionModes)('claimUpdate $label', ({ transactions }) => {
     const task = await createTask({ firedAt: stored })
     const next = new Date('2026-01-02T04:00:00.000Z')
 
-    // A date written by Payload itself is matched, given as a Date or as text in any
-    // notation of the same moment.
     expect(
       await claimUpdate(payload, {
         id: task.id,
@@ -160,6 +158,7 @@ describe.each(transactionModes)('claimUpdate $label', ({ transactions }) => {
         set: { firedAt: next },
       }),
     ).toBe(false)
+    // The condition may be a Date or text, in any notation of the same moment.
     expect(
       await claimUpdate(payload, {
         id: task.id,
@@ -177,6 +176,42 @@ describe.each(transactionModes)('claimUpdate $label', ({ transactions }) => {
       }),
     ).toBe(false)
     expect((await readTask(task.id)).firedAt).toBe(next.toISOString())
+  })
+
+  // SQLite keeps a date as the text Payload was given, which need not be the notation
+  // `Date.prototype.toISOString` produces: no milliseconds, a date without a time, another
+  // UTC offset. The condition is about the moment, not about how it was spelled.
+  it.each([
+    '2026-01-02T03:04:05Z',
+    '2026-01-02',
+    '2026-01-02T03:04:05.678+01:00',
+    '2026-01-02T03:04:05.678Z',
+  ])('matches a date that was stored as %s', async (given) => {
+    const task = await createTask({ firedAt: given })
+    const moment = new Date(given)
+    const readBack = (await readTask(task.id)).firedAt!
+    expect(new Date(readBack).getTime()).toBe(moment.getTime())
+
+    expect(
+      await claimUpdate(payload, {
+        id: task.id,
+        collection: 'tasks',
+        onlyIf: { firedAt: new Date(moment.getTime() + 1) },
+        set: { note: 'wrong moment' },
+      }),
+    ).toBe(false)
+    // As a Date, as the text that was stored, and as the text Payload reads back.
+    for (const [index, firedAt] of [moment, given, readBack].entries()) {
+      expect(
+        await claimUpdate(payload, {
+          id: task.id,
+          collection: 'tasks',
+          onlyIf: { firedAt, note: index === 0 ? null : `matched ${index - 1}` },
+          set: { note: `matched ${index}` },
+        }),
+      ).toBe(true)
+    }
+    expect((await readTask(task.id)).note).toBe('matched 2')
   })
 
   it('writes text as it is given, whatever characters it holds', async () => {
@@ -388,7 +423,7 @@ describe.each(transactionModes)('claimUpdate $label', ({ transactions }) => {
           id: task.id,
           collection: 'tasks',
           onlyIf: { attempts: index === 0 ? null : index },
-          req: { payload, transactionID: transactionID as never },
+          req: { transactionID: transactionID as never },
           set: { attempts: index + 1 },
         }),
       ).toBe(true)
@@ -421,6 +456,12 @@ describe.each(transactionModes)('claimUpdate $label', ({ transactions }) => {
     await expect(claim({ locked: 'yes' })).rejects.toThrow(/takes a boolean/)
     await expect(claim({ status: 1 })).rejects.toThrow(/takes a string/)
     await expect(claim({ firedAt: 'not a date' })).rejects.toThrow(/takes a Date/)
+    // A value outside a select's options is refused by Postgres (the column is an enum)
+    // and taken without complaint by SQLite and MongoDB.
+    await expect(claim({ status: 'bogus' })).rejects.toThrow(/takes one of its options/)
+    await expect(claim({ note: 'x' }, { status: 'bogus' })).rejects.toThrow(
+      /takes one of its options/,
+    )
     await expect(claim({ status: 'done' }, { status: undefined })).rejects.toThrow(/takes a string/)
     await expect(
       claimUpdate(payload, {
@@ -433,11 +474,123 @@ describe.each(transactionModes)('claimUpdate $label', ({ transactions }) => {
     expect((await readTask(task.id)).status).toBe('pending')
   })
 
-  it.runIf(isSql)('refuses an id that could change the statement', async () => {
-    await expect(
-      claimUpdate(payload, { id: "1' OR '1'='1", collection: 'tasks', set: { status: 'done' } }),
-    ).rejects.toThrow(/Unexpected document id/)
+  it('finds a document by a text id, whatever characters it holds', async () => {
+    const ids = [
+      'plain',
+      'a.b',
+      'user@example.com',
+      'has space',
+      'ünï',
+      "o'brien",
+      'a/b:c',
+      'back\\slash',
+      "1' OR '1'='1",
+    ]
+    for (const id of ids) {
+      await payload.create({ collection: 'customs', data: { id, state: 'new' } })
+    }
+
+    for (const id of ids) {
+      const claim = () =>
+        claimUpdate(payload, {
+          id,
+          collection: 'customs',
+          onlyIf: { state: 'new' },
+          set: { state: `taken by ${id}` },
+        })
+      expect(await claim()).toBe(true)
+      expect(await claim()).toBe(false)
+    }
+    // Each claim changed its own document and no other.
+    for (const id of ids) {
+      expect((await payload.findByID({ id, collection: 'customs' })).state).toBe(`taken by ${id}`)
+    }
   })
+
+  // The same id reaches a caller as a number or as text depending on where it came from
+  // (a document, a URL, a job's input), and the databases disagree on what a comparison
+  // across the two does: Postgres refuses it, SQLite and MongoDB find nothing.
+  it('takes an id as number or text, and finds nothing for one the collection cannot have', async () => {
+    const task = await createTask({ status: 'pending' })
+    const claim = (id: unknown, collection = 'tasks') =>
+      claimUpdate(payload, {
+        id: id as number | string,
+        collection,
+        set: collection === 'tasks' ? { note: 'claimed' } : { state: 'claimed' },
+      })
+
+    expect(await claim(String(task.id))).toBe(true)
+    for (const id of ['nope', '', "1' OR '1'='1", `\\' OR 1=1 --`, '1.5', '1e3', ' 1', -1, 1.5]) {
+      expect(await claim(id)).toBe(false)
+    }
+
+    // A collection with text ids is asked for the text of a number.
+    await payload.create({ collection: 'customs', data: { id: '12345', state: 'new' } })
+    expect(await claim(12345, 'customs')).toBe(true)
+    expect(await claim(54321, 'customs')).toBe(false)
+    expect((await payload.findByID({ id: '12345', collection: 'customs' })).state).toBe('claimed')
+
+    await expect(claim(undefined)).rejects.toThrow(/id must be a number or a string/)
+    await expect(claim(null)).rejects.toThrow(/id must be a number or a string/)
+    await expect(claim({})).rejects.toThrow(/id must be a number or a string/)
+    await expect(claim(Number.NaN)).rejects.toThrow(/id must be a number or a string/)
+  })
+
+  // Lock timeouts, deadlocks and serialization failures are part of normal operation on
+  // Postgres. A caller that catches one must still have a transaction it can commit.
+  it.runIf(transactions && adapter === 'postgres')(
+    'leaves the transaction usable when a claim in it fails on a lock and the caller catches that',
+    async () => {
+      const contested = await createTask({ status: 'pending' })
+      const holder = (await payload.db.beginTransaction())!
+      await payload.update({
+        id: contested.id,
+        collection: 'tasks',
+        data: { note: 'locked by the holder' },
+        req: { transactionID: holder },
+      })
+
+      const transactionID = (await payload.db.beginTransaction())!
+      const req = { transactionID }
+      const own = (await payload.create({
+        collection: 'tasks',
+        data: { status: 'pending' },
+        req,
+      })) as unknown as Task
+      // Applies to this transaction only, so the test does not wait out the full timeout.
+      await rawRows(payload, `SET LOCAL lock_timeout = '300ms'`, transactionID)
+
+      const error = await claimUpdate(payload, {
+        id: contested.id,
+        collection: 'tasks',
+        onlyIf: { status: 'pending' },
+        req,
+        set: { status: 'running' },
+      }).then(
+        () => undefined,
+        (thrown: unknown) => thrown as { cause?: { code?: string } } & Error,
+      )
+      // lock_not_available
+      expect(error?.cause?.code).toBe('55P03')
+      expect(error!.message).toMatch(/lock timeout/)
+      expect(error!.message).not.toMatch(/UPDATE|running/)
+
+      expect(
+        await claimUpdate(payload, {
+          id: own.id,
+          collection: 'tasks',
+          onlyIf: { status: 'pending' },
+          req,
+          set: { status: 'running' },
+        }),
+      ).toBe(true)
+      await payload.db.commitTransaction(transactionID)
+      await payload.db.rollbackTransaction(holder)
+
+      expect((await readTask(own.id)).status).toBe('running')
+      expect((await readTask(contested.id)).status).toBe('pending')
+    },
+  )
 
   it('says so when the adapter gives it no atomic statement', async () => {
     const unknownAdapter = { ...payload, db: { name: 'some-other-adapter' } } as unknown as Payload
@@ -496,5 +649,28 @@ describe.runIf(adapter === 'postgres')('claimUpdate in a custom Postgres schema'
     expect(await claim()).toBe(true)
     expect(await claim()).toBe(false)
     expect((await payload.findByID({ id: task.id, collection: 'tasks' })).status).toBe('running')
+  })
+})
+
+// With `idType: 'uuid'` the id column only takes UUIDs, and Postgres refuses to compare
+// it with any other text.
+describe.runIf(adapter === 'postgres')('claimUpdate on a Postgres database with UUID ids', () => {
+  let payload: Payload
+
+  beforeAll(async () => {
+    payload = await startPayload({ name: 'claim-uuid', postgres: { idType: 'uuid' } })
+  })
+  afterAll(() => stopPayload(payload))
+
+  it('finds a document by its UUID and nothing for text that is not one', async () => {
+    const task = await payload.create({ collection: 'tasks', data: { status: 'pending' } })
+    const claim = (id: number | string) =>
+      claimUpdate(payload, { id, collection: 'tasks', set: { status: 'running' } })
+
+    expect(typeof task.id).toBe('string')
+    expect(await claim('not-a-uuid')).toBe(false)
+    expect(await claim(42)).toBe(false)
+    expect(await claim('1b0c0e1e-0000-4000-8000-000000000000')).toBe(false)
+    expect(await claim(String(task.id).toUpperCase())).toBe(true)
   })
 })

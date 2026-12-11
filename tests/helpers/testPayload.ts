@@ -1,5 +1,12 @@
-import type { CollectionAfterChangeHook, CollectionConfig, Payload } from 'payload'
+import type {
+  CollectionAfterChangeHook,
+  CollectionConfig,
+  DatabaseAdapterObj,
+  Payload,
+} from 'payload'
 
+import { readFileSync } from 'fs'
+import path from 'path'
 import { BasePayload, buildConfig } from 'payload'
 
 import type { TestDatabaseAdapterArgs } from '../../src/testing/index.js'
@@ -47,6 +54,8 @@ const tasks: CollectionConfig = {
     { name: 'firedAt', type: 'date' },
     { name: 'owner', type: 'text' },
     { name: 'note', type: 'text' },
+    // Unique, so that a second document with the same key is refused by the database.
+    { name: 'key', type: 'text', unique: true },
     { name: 'title', type: 'text', localized: true },
     { name: 'labels', type: 'text', hasMany: true },
     { name: 'details', type: 'group', fields: [{ name: 'count', type: 'number' }] },
@@ -62,7 +71,21 @@ const renamed: CollectionConfig = {
   timestamps: false,
 }
 
+/** A collection whose ids are text the application chooses, such as an email address. */
+const customs: CollectionConfig = {
+  slug: 'customs',
+  fields: [
+    { name: 'id', type: 'text' },
+    { name: 'state', type: 'text' },
+  ],
+}
+
 export interface TestPayloadOptions extends Omit<TestDatabaseAdapterArgs, 'name'> {
+  /**
+   * A database adapter to use instead of the one `testDatabaseAdapter` builds, for a
+   * server the test run's own setup does not cover.
+   */
+  db?: DatabaseAdapterObj
   /** Distinguishes the databases of the instances one test file starts. */
   name: string
 }
@@ -72,7 +95,11 @@ export interface TestPayloadOptions extends Omit<TestDatabaseAdapterArgs, 'name'
  * directly because `getPayload` caches one instance per process, while test files here
  * start several (with and without transactions).
  */
-export const startPayload = async ({ name, ...database }: TestPayloadOptions): Promise<Payload> => {
+export const startPayload = async ({
+  name,
+  db,
+  ...database
+}: TestPayloadOptions): Promise<Payload> => {
   const config = buildConfig({
     collections: [
       hookedCollection({ slug: 'posts', fields: [{ name: 'title', type: 'text' }] }),
@@ -82,8 +109,9 @@ export const startPayload = async ({ name, ...database }: TestPayloadOptions): P
       }),
       tasks,
       renamed,
+      customs,
     ],
-    db: testDatabaseAdapter({ name, ...database }),
+    db: db ?? testDatabaseAdapter({ name, ...database }),
     localization: { defaultLocale: 'en', locales: ['en', 'nl'] },
     secret: 'test-secret-key',
     // Payload otherwise spawns a detached `payload generate:types` process on every
@@ -114,3 +142,37 @@ export const transactionModes = [
   { label: 'with transactions', transactions: true },
   { label: 'without transactions', transactions: false },
 ] as const
+
+/**
+ * Whether the installed Payload reports a failed commit on the Drizzle adapters. Before
+ * 3.95.0 those adapters swallowed the error of the `COMMIT` statement, so
+ * `commitTransaction` resolved for a transaction the database had not committed.
+ */
+export const commitFailuresSurface = (): boolean => {
+  const { version } = JSON.parse(
+    readFileSync(path.resolve(process.cwd(), 'node_modules/payload/package.json'), 'utf8'),
+  ) as { version: string }
+  const [major, minor] = version.split('.').map(Number)
+  return major > 3 || (major === 3 && minor >= 95)
+}
+
+/**
+ * Runs a statement through the Drizzle adapter's own `execute` and returns its rows, in the
+ * transaction with id `transactionID` when one is given. For checks on what is really in
+ * the database, around the library under test.
+ */
+export const rawRows = async (
+  payload: Payload,
+  raw: string,
+  transactionID?: number | string,
+): Promise<Array<Record<string, unknown>>> => {
+  const db = payload.db as unknown as {
+    drizzle: unknown
+    execute: (args: { db?: unknown; drizzle: unknown; raw: string }) => Promise<{
+      rows: Array<Record<string, unknown>>
+    }>
+    sessions: Record<string, { db: unknown }>
+  }
+  const session = transactionID === undefined ? undefined : db.sessions[String(transactionID)].db
+  return (await db.execute({ db: session, drizzle: db.drizzle, raw })).rows
+}

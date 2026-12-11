@@ -74,32 +74,51 @@ describe.each(transactionModes)('transaction lookup $label', ({ transactions }) 
   )
 
   it('reports no transaction for anything that is not an open transaction of the adapter', async () => {
-    expect(await getTransactionID(undefined)).toBeUndefined()
-    expect(await getTransactionID(null)).toBeUndefined()
-    expect(await getTransactionID(await reqWith(payload, undefined))).toBeUndefined()
-    expect(await getTransactionID(await reqWith(payload, null))).toBeUndefined()
+    expect(await getTransactionID(payload, undefined)).toBeUndefined()
+    expect(await getTransactionID(payload, null)).toBeUndefined()
+    expect(await getTransactionID(payload, await reqWith(payload, undefined))).toBeUndefined()
+    expect(await getTransactionID(payload, await reqWith(payload, null))).toBeUndefined()
     // What an adapter without transactions leaves on the request.
-    expect(await getTransactionID(await reqWith(payload, Promise.resolve(null)))).toBeUndefined()
+    expect(
+      await getTransactionID(payload, await reqWith(payload, Promise.resolve(null))),
+    ).toBeUndefined()
     // What Payload's data loader turns that promise into.
-    expect(await getTransactionID(await reqWith(payload, {}))).toBeUndefined()
-    expect(await getTransactionID(await reqWith(payload, Promise.resolve({})))).toBeUndefined()
+    expect(await getTransactionID(payload, await reqWith(payload, {}))).toBeUndefined()
+    expect(
+      await getTransactionID(payload, await reqWith(payload, Promise.resolve({}))),
+    ).toBeUndefined()
     // A transaction that could not be opened.
     expect(
-      await getTransactionID(await reqWith(payload, Promise.reject(new Error('no connection')))),
+      await getTransactionID(
+        payload,
+        await reqWith(payload, Promise.reject(new Error('no connection'))),
+      ),
     ).toBeUndefined()
     // An id the adapter has no open transaction for, e.g. one that has ended.
     const ended = '1b0c0e1e-0000-4000-8000-000000000000'
-    expect(await getTransactionID(await reqWith(payload, ended))).toBeUndefined()
-    expect(await getTransactionID(await reqWith(payload, Promise.resolve(ended)))).toBeUndefined()
-    expect(await getTransactionID({ transactionID: ended }, payload)).toBeUndefined()
-    expect(await hasActiveTransaction(await reqWith(payload, ended))).toBe(false)
+    expect(await getTransactionID(payload, await reqWith(payload, ended))).toBeUndefined()
+    expect(
+      await getTransactionID(payload, await reqWith(payload, Promise.resolve(ended))),
+    ).toBeUndefined()
+    expect(await getTransactionID(payload, { transactionID: ended })).toBeUndefined()
+    expect(await hasActiveTransaction(payload, await reqWith(payload, ended))).toBe(false)
     expect(await getTransactionSession(payload, await reqWith(payload, ended))).toBeUndefined()
     expect(await getTransactionSession(payload, undefined)).toBeUndefined()
   })
 
-  it('returns an id it cannot check when neither the request nor the caller names the Payload instance', async () => {
-    expect(await getTransactionID({ transactionID: 'unchecked' })).toBe('unchecked')
-    expect(await hasActiveTransaction({ transactionID: 'unchecked' })).toBe(true)
+  // A call in the order of an earlier design, or from untyped code, must not end up
+  // answering without having asked the adapter.
+  it('refuses to answer without the Payload instance as first argument', async () => {
+    const req = { transactionID: 'unchecked' }
+    await expect(getTransactionID(req as never, payload as never)).rejects.toThrow(
+      /first argument must be the Payload instance/,
+    )
+    await expect(hasActiveTransaction(undefined as never, req)).rejects.toThrow(
+      /first argument must be the Payload instance/,
+    )
+    await expect(getTransactionSession(req as never, payload as never)).rejects.toThrow(
+      /first argument must be the Payload instance/,
+    )
   })
 
   it.runIf(transactions)('reports a transaction from when it is opened until it ends', async () => {
@@ -107,22 +126,22 @@ describe.each(transactionModes)('transaction lookup $label', ({ transactions }) 
       const transactionID = (await payload.db.beginTransaction())!
       const req = await reqWith(payload, transactionID)
 
-      expect(await getTransactionID(req)).toBe(transactionID)
-      expect(await getTransactionID(await reqWith(payload, Promise.resolve(transactionID)))).toBe(
-        transactionID,
-      )
+      expect(await getTransactionID(payload, req)).toBe(transactionID)
+      expect(
+        await getTransactionID(payload, await reqWith(payload, Promise.resolve(transactionID))),
+      ).toBe(transactionID)
       // A partial request, as the Local API accepts it, has no `payload` to find the adapter with.
-      expect(await getTransactionID({ transactionID }, payload)).toBe(transactionID)
-      expect(await hasActiveTransaction(req)).toBe(true)
+      expect(await getTransactionID(payload, { transactionID })).toBe(transactionID)
+      expect(await hasActiveTransaction(payload, req)).toBe(true)
       expect(await getTransactionSession(payload, req)).toBeDefined()
 
       await payload.db[end](transactionID)
 
       // The request still carries the id, but the adapter no longer holds the transaction.
       expect(req.transactionID).toBe(transactionID)
-      expect(await getTransactionID(req)).toBeUndefined()
-      expect(await getTransactionID({ transactionID }, payload)).toBeUndefined()
-      expect(await hasActiveTransaction(req)).toBe(false)
+      expect(await getTransactionID(payload, req)).toBeUndefined()
+      expect(await getTransactionID(payload, { transactionID })).toBeUndefined()
+      expect(await hasActiveTransaction(payload, req)).toBe(false)
       expect(await getTransactionSession(payload, req)).toBeUndefined()
     }
   })
@@ -159,7 +178,10 @@ describe.each(transactionModes)('transaction lookup $label', ({ transactions }) 
   it('tells a hook whether its operation runs in a transaction', async () => {
     const seen: Array<{ active: boolean; id: unknown }> = []
     hooks.first = async ({ req }) => {
-      seen.push({ id: await getTransactionID(req), active: await hasActiveTransaction(req) })
+      seen.push({
+        id: await getTransactionID(payload, req),
+        active: await hasActiveTransaction(payload, req),
+      })
     }
 
     await payload.create({ collection: 'posts', data: { title: 'in a hook' } })
@@ -177,7 +199,10 @@ describe.each(transactionModes)('transaction lookup $label', ({ transactions }) 
     const post = await payload.create({ collection: 'posts', data: { title: 'related' } })
     const seen: Array<{ active: boolean; id: unknown }> = []
     hooks.first = async ({ req }) => {
-      seen.push({ id: await getTransactionID(req), active: await hasActiveTransaction(req) })
+      seen.push({
+        id: await getTransactionID(payload, req),
+        active: await hasActiveTransaction(payload, req),
+      })
     }
 
     const req = await createLocalReq({}, payload)
@@ -197,6 +222,6 @@ describe.each(transactionModes)('transaction lookup $label', ({ transactions }) 
       expect(typeof entry.id).toBe(transactions ? 'string' : 'undefined')
     }
     // Both operations have ended, so whatever the request still carries is no transaction.
-    expect(await getTransactionID(req)).toBeUndefined()
+    expect(await getTransactionID(payload, req)).toBeUndefined()
   })
 })

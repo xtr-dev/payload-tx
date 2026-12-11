@@ -114,6 +114,11 @@ jobs:
           - name: Test (Postgres)
           - name: Test (Postgres, oldest supported Payload)
             oldestPayload: true
+          # The whole run on a server that reads a backslash in a string literal as an
+          # escape character. The library inlines values into SQL text, and text that is
+          # quoted for the standard reading only can break out of its literal here.
+          - name: Test (Postgres, standard_conforming_strings off)
+            nonstandardStrings: true
     services:
       postgres:
         image: postgres:16
@@ -152,6 +157,24 @@ jobs:
           @payloadcms/db-mongodb@${{ env.MIN_PAYLOAD_VERSION }}
           @payloadcms/db-postgres@${{ env.MIN_PAYLOAD_VERSION }}
           @payloadcms/db-sqlite@${{ env.MIN_PAYLOAD_VERSION }}
+
+      # The setting is changed for the whole server and takes effect for connections
+      # opened after the configuration is reloaded, hence the wait until a new connection
+      # reports it.
+      - name: Turn standard_conforming_strings off
+        if: matrix.task.nonstandardStrings
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h 127.0.0.1 -U postgres -c 'ALTER SYSTEM SET standard_conforming_strings = off' -c 'SELECT pg_reload_conf()'
+          for attempt in $(seq 1 30); do
+            if [ "$(psql -h 127.0.0.1 -U postgres -Atc 'SHOW standard_conforming_strings')" = "off" ]; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "standard_conforming_strings is still on" >&2
+          exit 1
 
       - name: ${{ matrix.task.name }}
         run: pnpm test:postgres
@@ -221,6 +244,22 @@ jobs:
           docker logs mongodb | tail -n 50 >&2
           exit 1
 
+      # A second server that is not a replica set and so has no transactions at all, for
+      # tests/standalone.spec.ts. The other tests only imitate that, by turning
+      # transactions off on the replica set.
+      - name: Start a standalone MongoDB
+        run: |
+          docker run -d --name mongodb-standalone -p 127.0.0.1:27018:27017 mongo:7
+          for attempt in $(seq 1 60); do
+            if docker exec mongodb-standalone mongosh --quiet --eval 'db.hello().isWritablePrimary || quit(1)' > /dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "The standalone MongoDB did not start" >&2
+          docker logs mongodb-standalone | tail -n 50 >&2
+          exit 1
+
       - name: ${{ matrix.task.name }}
         run: pnpm test:mongo
         env:
@@ -228,3 +267,5 @@ jobs:
           # whatever the server supports. The global setup refuses such a URL, and the
           # suite checks that every instance really has transactions.
           DATABASE_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0
+          # Without this the tests on a server without a replica set are skipped.
+          STANDALONE_MONGODB_URI: mongodb://127.0.0.1:27018/
