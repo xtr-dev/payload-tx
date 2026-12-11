@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/xtr-dev/payload-tx/compare/v0.2.0...v0.2.1) - 2026-12-11
+
+### Other
+- name the package author xtr.dev ([#14](https://github.com/xtr-dev/payload-tx/issues/14)) ([11f501a](https://github.com/xtr-dev/payload-tx/commit/11f501ab3b389832e8ad9fadbd05610d280afe7d))
+- add the MIT LICENSE file, copyright xtr.dev ([#13](https://github.com/xtr-dev/payload-tx/issues/13)) ([df05edb](https://github.com/xtr-dev/payload-tx/commit/df05edbb18ef1750c1c48de4453269c9ebda8c4e))
+- title the README "Payload Transactions" ([#12](https://github.com/xtr-dev/payload-tx/issues/12)) ([23500c7](https://github.com/xtr-dev/payload-tx/commit/23500c7709edc280050e9b7d4d0371363dc02f20))
+- add logo and badges to the README ([#11](https://github.com/xtr-dev/payload-tx/issues/11)) ([4e1a7d1](https://github.com/xtr-dev/payload-tx/commit/4e1a7d13e5b919bafa30f5cf8bce0bf5fffa707f))
+
 ## [0.2.0](https://github.com/xtr-dev/payload-tx/compare/v0.1.1...v0.2.0) - 2026-12-11
 
 ### Breaking
