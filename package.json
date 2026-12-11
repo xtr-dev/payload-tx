@@ -1,6 +1,6 @@
 {
   "name": "@xtr-dev/payload-tx",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Database transaction helpers for Payload CMS 3 plugins: open-transaction check, session lookup, atomic conditional updates and after-commit callbacks",
   "license": "MIT",
   "author": "XTR Development",

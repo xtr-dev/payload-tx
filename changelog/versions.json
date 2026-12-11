@@ -3,6 +3,125 @@
   "schemaVersion": 2,
   "versions": [
     {
+      "version": "0.2.0",
+      "date": "2026-12-11",
+      "commit": "0a99d24",
+      "breaking": true,
+      "groups": {
+        "breaking": [
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "claimUpdate throws for a collection with drafts instead of reporting a claim that is later undone (#10)",
+            "commit": "0a99d24",
+            "hash": "0a99d248d1a2bb14f32a35d286ef4817878943d2",
+            "author": "Bas",
+            "breaking": true,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ],
+        "fixes": [
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "claimUpdate throws for a collection with drafts instead of reporting a claim that is later undone (#10)",
+            "commit": "0a99d24",
+            "hash": "0a99d248d1a2bb14f32a35d286ef4817878943d2",
+            "author": "Bas",
+            "breaking": true,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ],
+        "other": [
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "queue must-happen work in the transaction, and a full worker example in the README (#9)",
+            "commit": "6fe22b3",
+            "hash": "6fe22b31d98caf9cd44b3bfb2f89bbe1b9ea126a",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "reorder the README for a first reader and move reference detail out (#8)",
+            "commit": "74105b0",
+            "hash": "74105b08895f7374ae6dfc084e15db097b46cbe5",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "introduce the README's example before using it (#7)",
+            "commit": "375456e",
+            "hash": "375456e30547715efbc006418be9198289c809ae",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "second pass on the README after a fresh-reader review (#6)",
+            "commit": "28dd179",
+            "hash": "28dd179d267cf183097538a82ee1411c830dde2d",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "rewrite the README around claimUpdate and after-commit work (#5)",
+            "commit": "16a8383",
+            "hash": "16a8383c1c48f511b7c6ca9dff8441ce68d244b0",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "version": "0.1.1",
       "date": "2026-12-11",
       "commit": null,
