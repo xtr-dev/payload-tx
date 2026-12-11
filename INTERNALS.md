@@ -19,6 +19,10 @@ The `sessions` registry is the object in which an adapter keeps its open transac
 | `payload.db.connection.getClient().options.replicaSet` holding the replica set's name on the MongoDB adapter | The wording of `warnIfNoTransactions` | `tests/standalone.spec.ts`, "warns once that MongoDB needs a replica set for transactions", and `tests/supportsTransactions.spec.ts`, "warns once, however often…" on MongoDB |
 | `getDataLoader` and `isolateObjectProperty` exported from `payload`, and the data loader writing a read's transaction onto its own request | `withoutTransaction` | `tests/afterCommit.spec.ts`, "populates relationships with a data loader of its own" |
 
+## Database adapters that are not Payload's own
+
+`claimUpdate` throws `AtomicUpdateUnavailableError` and the SQL helpers do not work. If the adapter also keeps no `sessions` registry, the library cannot ask whether a transaction is open: a string or number in `req.transactionID` counts as open, and `runAfterCommit` accepts any id. Work registered there for an id that is never committed through the adapter is never called, and nothing is logged.
+
 ## How the MongoDB adapter decides about transactions
 
 Payload's MongoDB adapter decides after it has connected: it keeps transactions only when the MongoDB driver's client options hold a replica set name, and turns them off otherwise without logging anything. The name comes from `?replicaSet=rs0` in the connection string. For a `mongodb+srv://` string without that parameter, the driver takes it from the `replicaSet` entry of the host's DNS TXT record, which Atlas publishes for replica set clusters. A host whose TXT record has no such entry runs without transactions. The SRV case was read from the adapter and driver source (driver 6.20) and not run against Atlas, so check your own setup with `supportsTransactions(payload)` or the startup warning.
@@ -47,6 +51,12 @@ Case 2 differs from the `'transaction-ended'` status of `deferUntilCommitted`, w
 A bundler can evaluate the package more than once in a process, and two plugins can each bring a copy. State that one copy writes and another reads (pending after-commit work, the answer of `supportsTransactions`, the startup warning, the order of statements on a transaction) is kept on `globalThis` under the key `Symbol.for('@xtr-dev/payload-tx.sharedState.v1')`, in `WeakMap`s keyed by Payload instance. An adapter whose `commitTransaction` and `rollbackTransaction` are wrapped is marked with `Symbol.for('@xtr-dev/payload-tx.afterCommit.v1')`, so a second copy does not wrap it again.
 
 Both keys carry the same version suffix. It changes when the layout of the stored values changes incompatibly. Copies with different suffixes keep separate state and each wrap the adapter. See `src/sharedState.ts`.
+
+The error classes are not shared. Each copy has its own `AtomicUpdateUnavailableError` and `TransactionNotOpenError`, so `instanceof` is `false` for an error that another copy threw. Code that receives errors from another copy's call compares `error.name`.
+
+## Registering after-commit work from inside a callback
+
+`runAfterCommit` called from inside a `run` callback, for the transaction that callback belongs to, registers work that runs after the callbacks registered before it and before `commitTransaction` returns. Called from inside an `onDropped` handler of the same transaction, its `onDropped` is called at once and its `run` is not called.
 
 ## How the SQL helpers keep a statement safe
 
