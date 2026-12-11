@@ -12,7 +12,9 @@ import {
   hasActiveTransaction,
   resolveSqlTable,
   runAfterCommit,
+  supportsTransactions,
   TransactionNotOpenError,
+  warnIfNoTransactions,
 } from '../src/index.js'
 import { expectTransactions } from '../src/testing/index.js'
 import { hooks, resetHooks, startPayload, stopPayload } from './helpers/testPayload.js'
@@ -61,6 +63,20 @@ describe.runIf(serverUri)('on a MongoDB server that is not a replica set', () =>
     await expect(expectTransactions(payload, { transactions: true })).rejects.toThrow(
       /to use transactions/,
     )
+  })
+
+  it('warns once that MongoDB needs a replica set for transactions', async () => {
+    const warned = vi.spyOn(payload.logger, 'warn').mockImplementation(() => {})
+
+    expect(await supportsTransactions(payload)).toBe(false)
+    expect(await warnIfNoTransactions(payload, { plugin: '@xtr-dev/payload-a' })).toBe(false)
+    expect(await warnIfNoTransactions(payload, { plugin: '@xtr-dev/payload-b' })).toBe(false)
+
+    expect(warned.mock.calls).toEqual([
+      [
+        'MongoDB is running without transactions, so writes spanning several documents are not atomic. Running MongoDB as a replica set (a single node is enough) with `replicaSet` in the connection URL enables transactions. Reported for: @xtr-dev/payload-a. Set PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING=true to silence this warning.',
+      ],
+    ])
   })
 
   it('reports no transaction to a hook, and leaves the work to the caller', async () => {

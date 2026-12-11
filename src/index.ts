@@ -16,5 +16,7 @@ export {
   toSnakeCase,
 } from './sql.js'
 export type { SqlValue } from './sql.js'
+export { supportsTransactions, warnIfNoTransactions } from './supportsTransactions.js'
+export type { WarnIfNoTransactionsOptions } from './supportsTransactions.js'
 export { getTransactionID, getTransactionSession, hasActiveTransaction } from './transaction.js'
 export type { TransactionCarrier, TransactionID } from './transaction.js'
