@@ -1,7 +1,8 @@
 # @xtr-dev/payload-tx
 
-Database transaction helpers for authors of Payload CMS 3 plugins. They answer four questions a plugin keeps running into, the same way on Postgres, SQLite and MongoDB:
+Database transaction helpers for authors of Payload CMS 3 plugins. They answer five questions a plugin keeps running into, the same way on Postgres, SQLite and MongoDB:
 
+- Does this database have transactions at all, and does the host know when it has not? (`supportsTransactions`, `warnIfNoTransactions`)
 - Is this request inside an open transaction? (`getTransactionID`, `hasActiveTransaction`)
 - How do I make a statement of my own part of that transaction? (`getTransactionSession`, `executeSqlUpdate`)
 - How do I change a document only if nobody else changed it first? (`claimUpdate`)
@@ -80,6 +81,45 @@ hasActiveTransaction(payload, req): Promise<boolean>
 | MongoDB | When the server is a replica set and the connection string names it (`?replicaSet=rs0`). Without `replicaSet` in the URL the adapter runs without transactions and reports nothing |
 | SQLite | Only when the adapter was given `transactionOptions` |
 | Other adapters | Unknown to this library. An adapter without a `sessions` registry is taken at its word: a string or number id counts as open |
+
+## Does the database have transactions?
+
+```ts
+supportsTransactions(payload): Promise<boolean>
+warnIfNoTransactions(payload, { plugin }): Promise<boolean>
+```
+
+A plugin that writes several documents in one operation relies on a transaction to store all of them or none. Payload's adapters run without one silently (see the table above), and a failure halfway then leaves the earlier writes in place. `warnIfNoTransactions` tells the host at startup:
+
+```ts
+import { warnIfNoTransactions } from '@xtr-dev/payload-tx'
+
+export const billingPlugin = (): Plugin => (config) => ({
+  ...config,
+  onInit: async (payload) => {
+    await config.onInit?.(payload)
+    await warnIfNoTransactions(payload, { plugin: '@xtr-dev/payload-billing' })
+  },
+})
+```
+
+Both functions resolve with whether the database has transactions. `supportsTransactions` logs nothing. It asks the adapter to open a transaction and rolls it back at once when one was opened, so nothing is written and nothing stays open. The answer is found once per Payload instance and remembered. Call either function when the database is connected, which it is in `onInit`.
+
+`warnIfNoTransactions` logs with `payload.logger.warn` when there are none:
+
+| Database | Warning |
+|---|---|
+| MongoDB whose connection URL names no replica set | MongoDB is running without transactions, so writes spanning several documents are not atomic. Running MongoDB as a replica set (a single node is enough) with `replicaSet` in the connection URL enables transactions. |
+| SQLite | Writes spanning several documents are not atomic on this database (SQLite). |
+| Anything else, including Postgres or MongoDB with `transactionOptions: false` | The database adapter "postgres" is running without transactions, so writes spanning several documents are not atomic on this database. |
+
+Every warning ends with the plugins it is about and how to turn it off: `Reported for: @xtr-dev/payload-billing. Set PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING=true to silence this warning.`
+
+- A Payload instance is warned about once per process, however many plugins call and however many copies of the library they bring. The warning names the plugins that had called by then: the first, and any other that called while the database was still being checked.
+- A host that runs without transactions on purpose sets the environment variable `PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING` to `true` or `1`. The functions still return `false`.
+- When the check itself fails because the database cannot open a transaction for another reason, both functions reject with the adapter's error and log no warning. The next call checks again.
+
+The SQLite warning does not suggest `transactionOptions`, although that option turns transactions on. [Payload's documentation](https://payloadcms.com/docs/database/transactions) advises against it because it "can cause database locking issues", and in our own tests concurrent writes failed and writes were lost with it on.
 
 ## Joining the transaction with your own statement
 
@@ -298,11 +338,11 @@ None of the following is public API. Each has a test that fails when it changes,
 | `payload.db.updateOne({ where })` being one `findOneAndUpdate` on MongoDB and returning `null` when nothing matched | `claimUpdate` | `tests/claimUpdate.spec.ts`, "lets exactly one of several simultaneous callers win" |
 | Payload calling `payload.db.commitTransaction` / `rollbackTransaction` as properties of the adapter when it ends a transaction, not through a reference taken earlier | `runAfterCommit`, `deferUntilCommitted` | `tests/afterCommit.spec.ts`, "runs the work once the operation that registered it has committed, before that operation returns" |
 | `commitTransaction` throwing when the commit fails (MongoDB; Postgres and SQLite from Payload 3.95.0), and returning quietly for a transaction the adapter no longer holds | `runAfterCommit`, `deferUntilCommitted` | `tests/afterCommit.spec.ts`, the tests under "a transaction that does not commit" |
+| `payload.db.connection.getClient().options.replicaSet` holding the replica set's name on the MongoDB adapter | The wording of `warnIfNoTransactions` | `tests/standalone.spec.ts`, "warns once that MongoDB needs a replica set for transactions", and `tests/supportsTransactions.spec.ts`, "warns once, however often…" on MongoDB |
 | `getDataLoader` and `isolateObjectProperty` exported from `payload`, and the data loader writing a read's transaction onto its own request | `withoutTransaction` | `tests/afterCommit.spec.ts`, "populates relationships with a data loader of its own" |
 
 ## Not included
 
-- A warning at startup when the database has no transactions.
 - Undoing work that already happened when a later step fails on a database without transactions.
 - Conditions other than equality in `claimUpdate`, and fields in groups, arrays, blocks or locales.
 
