@@ -1,9 +1,10 @@
 export {
   deferUntilCommitted,
   runAfterCommit,
-  UNOBSERVED_END_CHECK_INTERVAL_MS,
+  TransactionNotOpenError,
   withoutTransaction,
 } from './afterCommit.js'
+export type { Deferral } from './afterCommit.js'
 export { AtomicUpdateUnavailableError, claimUpdate } from './claimUpdate.js'
 export type { ClaimUpdateArgs, ClaimValue } from './claimUpdate.js'
 export {

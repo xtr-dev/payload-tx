@@ -1,5 +1,7 @@
 import type { Payload, PayloadRequest } from 'payload'
 
+import type { Deferral } from '../src/index.js'
+
 import { createLocalReq } from 'payload'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -7,11 +9,19 @@ import {
   deferUntilCommitted,
   getTransactionID,
   runAfterCommit,
-  UNOBSERVED_END_CHECK_INTERVAL_MS,
+  TransactionNotOpenError,
   withoutTransaction,
 } from '../src/index.js'
+import { UNOBSERVED_END_CHECK_INTERVAL_MS } from '../src/afterCommit.js'
 import { expectTransactions, testAdapterName } from '../src/testing/index.js'
-import { hooks, resetHooks, startPayload, stopPayload } from './helpers/testPayload.js'
+import {
+  commitFailuresSurface,
+  hooks,
+  rawRows,
+  resetHooks,
+  startPayload,
+  stopPayload,
+} from './helpers/testPayload.js'
 
 const adapter = testAdapterName()
 
@@ -23,6 +33,14 @@ const isStored = async (payload: Payload, title: string): Promise<boolean> => {
     where: { title: { equals: title } },
   })
   return docs.length === 1
+}
+
+/** The completion of work that is expected to have been deferred. */
+const completionOf = <T>(deferral: Deferral<T>): Promise<null | T> => {
+  if (deferral.status !== 'deferred') {
+    throw new Error(`Expected the work to be deferred, but the status is ${deferral.status}`)
+  }
+  return deferral.completion
 }
 
 let counter = 0
@@ -55,7 +73,7 @@ describe('work deferred until a database transaction has committed', () => {
     const title = uniqueTitle()
     const storedWhenRun: boolean[] = []
     hooks.first = async ({ req }) => {
-      const transactionID = await getTransactionID(req)
+      const transactionID = await getTransactionID(payload, req)
       expect(transactionID).toBeDefined()
       runAfterCommit(payload, transactionID!, async () => {
         // Read on a connection of its own: the post is only there after the commit.
@@ -74,7 +92,7 @@ describe('work deferred until a database transaction has committed', () => {
     const ran = vi.fn(() => Promise.resolve())
     const dropped = vi.fn()
     hooks.first = async ({ req }) => {
-      runAfterCommit(payload, (await getTransactionID(req))!, ran, dropped)
+      runAfterCommit(payload, (await getTransactionID(payload, req))!, ran, dropped)
     }
     // A later hook fails the operation after the work was registered.
     hooks.second = () => {
@@ -99,7 +117,7 @@ describe('work deferred until a database transaction has committed', () => {
     const titles = [uniqueTitle(), uniqueTitle()]
     const order: string[] = []
     hooks.first = async ({ doc, req }) => {
-      runAfterCommit(payload, (await getTransactionID(req))!, async () => {
+      runAfterCommit(payload, (await getTransactionID(payload, req))!, async () => {
         // Later work must wait for earlier work, however long that takes.
         await new Promise((resolve) => setTimeout(resolve, doc.title === titles[0] ? 30 : 0))
         order.push(`${doc.title}:${await isStored(payload, doc.title)}`)
@@ -140,7 +158,7 @@ describe('work deferred until a database transaction has committed', () => {
     const ran = vi.fn(() => Promise.resolve())
     const dropped = vi.fn()
     hooks.first = async ({ req }) => {
-      runAfterCommit(payload, (await getTransactionID(req))!, ran, dropped)
+      runAfterCommit(payload, (await getTransactionID(payload, req))!, ran, dropped)
     }
     const transactionID = (await payload.db.beginTransaction())!
 
@@ -249,6 +267,299 @@ describe('work deferred until a database transaction has committed', () => {
     expect(warned).toHaveBeenCalledTimes(1)
   })
 
+  // Work can only wait for a transaction that is still open. For one that has ended there
+  // is no commit left to wait for, and nothing may be made up in its place.
+  describe('work registered for a transaction that is no longer open', () => {
+    // Everything these tests expect never to run, and how often each had run when its
+    // test ended. The last test checks the counts again after the periodic check for
+    // transactions that ended unseen has had its turn.
+    const mustStayAsItIs: Array<{ calls: number; spy: ReturnType<typeof vi.fn> }> = []
+    const keepWatching = (...spies: Array<ReturnType<typeof vi.fn>>): void => {
+      for (const spy of spies) {
+        mustStayAsItIs.push({ calls: spy.mock.calls.length, spy })
+      }
+    }
+
+    it('refuses work for a transaction that has already been rolled back or committed', async () => {
+      const ran = vi.fn(() => Promise.resolve())
+      const dropped = vi.fn()
+
+      for (const end of ['rollbackTransaction', 'commitTransaction'] as const) {
+        const transactionID = (await payload.db.beginTransaction())!
+        await payload.db[end](transactionID)
+
+        expect(() => runAfterCommit(payload, transactionID, ran, dropped)).toThrow(
+          TransactionNotOpenError,
+        )
+      }
+      expect(() => runAfterCommit(payload, 'never-was-a-transaction', ran, dropped)).toThrow(
+        /is not open/,
+      )
+
+      expect(ran).not.toHaveBeenCalled()
+      expect(dropped).not.toHaveBeenCalled()
+      keepWatching(ran, dropped)
+    })
+
+    it('tells work registered from an onDropped handler that it is dropped too', async () => {
+      const ran = vi.fn(() => Promise.resolve())
+      const dropped = vi.fn()
+      const transactionID = (await payload.db.beginTransaction())!
+      runAfterCommit(
+        payload,
+        transactionID,
+        () => Promise.resolve(),
+        () => runAfterCommit(payload, transactionID, ran, dropped),
+      )
+
+      await payload.db.rollbackTransaction(transactionID)
+
+      expect(ran).not.toHaveBeenCalled()
+      expect(dropped).toHaveBeenCalledTimes(1)
+      keepWatching(ran, dropped)
+    })
+
+    it('runs work registered by after-commit work before the commit returns', async () => {
+      const warned = vi.spyOn(payload.logger, 'warn').mockImplementation(() => {})
+      const order: string[] = []
+      const late = vi.fn(() => Promise.resolve(void order.push('registered by the first')))
+      const lateDropped = vi.fn()
+      const transactionID = (await payload.db.beginTransaction())!
+      runAfterCommit(payload, transactionID, () => {
+        order.push('first')
+        runAfterCommit(payload, transactionID, late, lateDropped)
+        return Promise.resolve()
+      })
+      runAfterCommit(payload, transactionID, () => Promise.resolve(void order.push('second')))
+
+      await payload.db.commitTransaction(transactionID)
+
+      expect(order).toEqual(['first', 'second', 'registered by the first'])
+      expect(lateDropped).not.toHaveBeenCalled()
+      expect(warned).not.toHaveBeenCalled()
+      keepWatching(late, lateDropped)
+      // Once the commit has returned, the transaction is simply over.
+      expect(() => runAfterCommit(payload, transactionID, late)).toThrow(TransactionNotOpenError)
+    })
+
+    it('does not defer, and does not call the work, for a request that outlived its transaction', async () => {
+      const work = vi.fn(() => Promise.resolve('done'))
+      const transactionID = (await payload.db.beginTransaction())!
+      const full = await createLocalReq({}, payload)
+      full.transactionID = transactionID
+      await payload.db.rollbackTransaction(transactionID)
+
+      expect(await deferUntilCommitted(payload, full, work)).toEqual({
+        status: 'transaction-ended',
+      })
+      // A partial request has no `payload` of its own to find the adapter with.
+      expect(await deferUntilCommitted(payload, { transactionID } as PayloadRequest, work)).toEqual(
+        { status: 'transaction-ended' },
+      )
+      expect(work).not.toHaveBeenCalled()
+      keepWatching(work)
+    })
+
+    it('runs none of it later either', async () => {
+      const warned = vi.spyOn(payload.logger, 'warn').mockImplementation(() => {})
+      expect(mustStayAsItIs).toHaveLength(7)
+
+      await new Promise((resolve) => setTimeout(resolve, UNOBSERVED_END_CHECK_INTERVAL_MS + 500))
+
+      for (const { calls, spy } of mustStayAsItIs) {
+        expect(spy).toHaveBeenCalledTimes(calls)
+      }
+      expect(warned).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('a transaction that does not commit', () => {
+    type Session = {
+      commitTransaction?: () => Promise<void>
+      reject?: () => Promise<void>
+      resolve?: () => Promise<void>
+    }
+    const sessionOf = (transactionID: unknown): Session =>
+      (payload.db as unknown as { sessions: Record<string, Session> }).sessions[
+        String(transactionID)
+      ]
+
+    /**
+     * Makes the commit of the transaction fail the way a database does: the transaction
+     * is rolled back and the adapter's commit rejects.
+     */
+    const failTheCommit = (transactionID: unknown): void => {
+      const session = sessionOf(transactionID)
+      if (adapter === 'mongodb') {
+        session.commitTransaction = () => Promise.reject(new Error('the commit failed'))
+        return
+      }
+      const rollBack = session.reject!
+      session.resolve = async () => {
+        await rollBack()
+        throw new Error('the commit failed')
+      }
+    }
+
+    // Payload's Drizzle adapters before 3.95.0 swallow the error of a failed commit, so
+    // there it cannot be told from a successful one; see the README.
+    it.runIf(adapter === 'mongodb' || commitFailuresSurface())(
+      'runs nothing, and says so, when the commit of an operation throws',
+      async () => {
+        const title = uniqueTitle()
+        const ran = vi.fn(() => Promise.resolve())
+        const dropped = vi.fn()
+        hooks.first = async ({ req }) => {
+          const transactionID = (await getTransactionID(payload, req))!
+          runAfterCommit(payload, transactionID, ran, dropped)
+          failTheCommit(transactionID)
+        }
+
+        await expect(payload.create({ collection: 'posts', data: { title } })).rejects.toThrow(
+          'the commit failed',
+        )
+
+        expect(ran).not.toHaveBeenCalled()
+        // Once, although Payload follows the failed commit with a rollback.
+        expect(dropped).toHaveBeenCalledTimes(1)
+        expect(await isStored(payload, title)).toBe(false)
+      },
+    )
+
+    it.runIf(adapter === 'mongodb' || commitFailuresSurface())(
+      'resolves the completion of deferred work to null when the commit throws',
+      async () => {
+        const work = vi.fn(() => Promise.resolve('done'))
+        const req = await createLocalReq({}, payload)
+        const transactionID = (await payload.db.beginTransaction())!
+        req.transactionID = transactionID
+        const deferred = await deferUntilCommitted(payload, req, work)
+        failTheCommit(transactionID)
+
+        await expect(payload.db.commitTransaction(transactionID)).rejects.toThrow(
+          'the commit failed',
+        )
+        await payload.db.rollbackTransaction(transactionID)
+
+        await expect(completionOf(deferred)).resolves.toBeNull()
+        expect(work).not.toHaveBeenCalled()
+      },
+    )
+
+    // The connection of a transaction can be lost while its operation is still at work
+    // (a server restart, a proxy that drops idle connections). Nothing the transaction
+    // wrote is stored then, whatever the adapter makes of the commit.
+    it.runIf(adapter === 'postgres')(
+      'runs nothing when the connection of the transaction is lost before the commit',
+      async () => {
+        const logged = vi.spyOn(payload.logger, 'error').mockImplementation(() => {})
+        const title = uniqueTitle()
+        const ran = vi.fn(() => Promise.resolve())
+        const dropped = vi.fn()
+        const transactionID = (await payload.db.beginTransaction())!
+        await payload.create({ collection: 'posts', data: { title }, req: { transactionID } })
+        runAfterCommit(payload, transactionID, ran, dropped)
+
+        // node-postgres reports a lost connection as an `error` event on the client, and
+        // an event nobody listens for ends the process. Listening is the host's business
+        // (Payload's adapter only does so for idle connections); the test does it here.
+        const client = (
+          payload.db as unknown as {
+            sessions: Record<
+              string,
+              { db: { session: { client: { on: (event: string, listener: () => void) => void } } } }
+            >
+          }
+        ).sessions[String(transactionID)].db.session.client
+        client.on('error', () => {})
+
+        const [{ pid }] = await rawRows(payload, 'SELECT pg_backend_pid() AS pid', transactionID)
+        await rawRows(payload, `SELECT pg_terminate_backend(${Number(pid)})`)
+        await new Promise((resolve) => setTimeout(resolve, 300))
+
+        const commit = await payload.db.commitTransaction(transactionID).then(
+          () => 'resolved',
+          () => 'rejected',
+        )
+        await payload.db.rollbackTransaction(transactionID)
+
+        expect(commit).toBe(commitFailuresSurface() ? 'rejected' : 'resolved')
+        expect(ran).not.toHaveBeenCalled()
+        expect(dropped).toHaveBeenCalledTimes(1)
+        expect(await isStored(payload, title)).toBe(false)
+        if (!commitFailuresSurface()) {
+          // The adapter reports nothing, so the library does.
+          expect(logged).toHaveBeenCalledTimes(1)
+        }
+      },
+    )
+
+    // Payload rolls the whole transaction back when an operation on it fails, also when
+    // that operation was a nested one whose error the caller caught. The outer operation
+    // then "commits" a transaction that is gone and returns a document that was never
+    // stored.
+    it('runs the work only if the operation was really stored, when a hook swallowed a failed write', async () => {
+      const key = uniqueTitle()
+      const title = uniqueTitle()
+      await payload.create({ collection: 'tasks', data: { key } })
+      const ran = vi.fn(() => Promise.resolve())
+      const dropped = vi.fn()
+      let swallowed = 0
+      hooks.first = async ({ req }) => {
+        runAfterCommit(payload, (await getTransactionID(payload, req))!, ran, dropped)
+        try {
+          await payload.create({ collection: 'tasks', data: { key }, req })
+        } catch {
+          swallowed += 1
+        }
+      }
+
+      // Whether the operation itself reports the loss is up to Payload and the database.
+      await payload.create({ collection: 'posts', data: { title } }).catch(() => undefined)
+
+      expect(swallowed).toBe(1)
+      expect(await isStored(payload, title)).toBe(false)
+      expect(ran).not.toHaveBeenCalled()
+      expect(dropped).toHaveBeenCalledTimes(1)
+    })
+
+    // A statement that fails inside a Postgres transaction leaves it unable to commit:
+    // Postgres answers the COMMIT with a rollback and no error, so the adapter's commit
+    // resolves. Here the statement is one host code sent around Payload and this library
+    // and whose failure it caught. SQLite undoes only the failed statement.
+    it.runIf(adapter !== 'mongodb')(
+      'runs the work only if the operation was really stored, when a hook swallowed a failed statement',
+      async () => {
+        const logged = vi.spyOn(payload.logger, 'error').mockImplementation(() => {})
+        const title = uniqueTitle()
+        const ran = vi.fn(() => Promise.resolve())
+        const dropped = vi.fn()
+        let swallowed = 0
+        hooks.first = async ({ req }) => {
+          const transactionID = (await getTransactionID(payload, req))!
+          runAfterCommit(payload, transactionID, ran, dropped)
+          try {
+            await rawRows(payload, 'SELECT "no_such_column" FROM "posts"', transactionID)
+          } catch {
+            swallowed += 1
+          }
+        }
+
+        await payload.create({ collection: 'posts', data: { title } })
+
+        expect(swallowed).toBe(1)
+        const stored = await isStored(payload, title)
+        expect(stored).toBe(adapter === 'sqlite')
+        expect(ran).toHaveBeenCalledTimes(stored ? 1 : 0)
+        expect(dropped).toHaveBeenCalledTimes(stored ? 0 : 1)
+        if (!stored) {
+          expect(logged).toHaveBeenCalledTimes(1)
+          expect(logged.mock.calls[0][1]).toMatch(/could not be committed/)
+        }
+      },
+    )
+  })
+
   describe('deferUntilCommitted', () => {
     it('does not defer, and does not call the work, without a request in an open transaction', async () => {
       const work = vi.fn(() => Promise.resolve('done'))
@@ -258,10 +569,16 @@ describe('work deferred until a database transaction has committed', () => {
       const withEndedTransaction = await createLocalReq({}, payload)
       withEndedTransaction.transactionID = '1b0c0e1e-0000-4000-8000-000000000000'
 
-      expect(await deferUntilCommitted(payload, undefined, work)).toBeUndefined()
-      expect(await deferUntilCommitted(payload, plain, work)).toBeUndefined()
-      expect(await deferUntilCommitted(payload, withPlaceholder, work)).toBeUndefined()
-      expect(await deferUntilCommitted(payload, withEndedTransaction, work)).toBeUndefined()
+      expect(await deferUntilCommitted(payload, undefined, work)).toEqual({
+        status: 'no-transaction',
+      })
+      expect(await deferUntilCommitted(payload, plain, work)).toEqual({ status: 'no-transaction' })
+      expect(await deferUntilCommitted(payload, withPlaceholder, work)).toEqual({
+        status: 'no-transaction',
+      })
+      expect(await deferUntilCommitted(payload, withEndedTransaction, work)).toEqual({
+        status: 'transaction-ended',
+      })
       expect(work).not.toHaveBeenCalled()
     })
 
@@ -285,11 +602,11 @@ describe('work deferred until a database transaction has committed', () => {
         return 'done'
       })
 
-      expect(deferred).toBeDefined()
+      expect(deferred.status).toBe('deferred')
       expect(seenByWork).toEqual([])
       await payload.db.commitTransaction(transactionID)
 
-      await expect(deferred!.completion).resolves.toBe('done')
+      await expect(completionOf(deferred)).resolves.toBe('done')
       expect(seenByWork).toHaveLength(1)
       expect(seenByWork[0].stored).toBe(true)
       // The original request keeps its own transaction slot.
@@ -305,7 +622,7 @@ describe('work deferred until a database transaction has committed', () => {
       const deferred = await deferUntilCommitted(payload, req, work)
       await payload.db.rollbackTransaction(transactionID)
 
-      await expect(deferred!.completion).resolves.toBeNull()
+      await expect(completionOf(deferred)).resolves.toBeNull()
       expect(work).not.toHaveBeenCalled()
     })
 
@@ -320,7 +637,7 @@ describe('work deferred until a database transaction has committed', () => {
       )
       await payload.db.commitTransaction(transactionID)
 
-      await expect(deferred!.completion).rejects.toThrow('step failed')
+      await expect(completionOf(deferred)).rejects.toThrow('step failed')
       expect(logged).toHaveBeenCalledTimes(1)
     })
 
@@ -329,7 +646,7 @@ describe('work deferred until a database transaction has committed', () => {
       const outcomes: Array<Promise<boolean | null>> = []
       hooks.first = async ({ req }) => {
         const deferred = await deferUntilCommitted(payload, req, () => isStored(payload, title))
-        outcomes.push(deferred!.completion)
+        outcomes.push(completionOf(deferred))
       }
 
       await payload.create({ collection: 'posts', data: { title } })
@@ -346,12 +663,12 @@ describe('work deferred until a database transaction has committed', () => {
 
       const view = withoutTransaction(req)
       expect(view.transactionID).toBeUndefined()
-      expect(await getTransactionID(view)).toBeUndefined()
+      expect(await getTransactionID(payload, view)).toBeUndefined()
 
       view.transactionID = 'transaction-of-the-view'
       view.context.shared = true
       expect(req.transactionID).toBe(transactionID)
-      expect(await getTransactionID(req)).toBe(transactionID)
+      expect(await getTransactionID(payload, req)).toBe(transactionID)
       expect(req.context.shared).toBe(true)
       expect(view.payload).toBe(req.payload)
 
@@ -453,7 +770,7 @@ describe('deferring on a database without transactions', () => {
     const work = vi.fn(() => Promise.resolve('done'))
     const deferred: unknown[] = []
     hooks.first = async ({ req }) => {
-      expect(await getTransactionID(req)).toBeUndefined()
+      expect(await getTransactionID(payload, req)).toBeUndefined()
       deferred.push(await deferUntilCommitted(payload, req, work))
     }
 
@@ -463,7 +780,11 @@ describe('deferring on a database without transactions', () => {
     const post = await payload.create({ collection: 'posts', data: { title: uniqueTitle() } })
     await payload.create({ collection: 'articles', data: { post: post.id }, depth: 1 })
 
-    expect(deferred).toEqual([undefined, undefined, undefined])
+    expect(deferred).toEqual([
+      { status: 'no-transaction' },
+      { status: 'no-transaction' },
+      { status: 'no-transaction' },
+    ])
     expect(work).not.toHaveBeenCalled()
   })
 })
