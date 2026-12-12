@@ -8,6 +8,7 @@ pnpm test             # SQLite
 pnpm test:mongo       # in-memory replica set, or the server in DATABASE_URI
 pnpm test:postgres    # needs DATABASE_URI
 pnpm typecheck && pnpm lint
+pnpm knip             # unused files, exports and dependencies
 pnpm test:pack        # build, pack and import every published export
 ```
 

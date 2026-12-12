@@ -169,6 +169,8 @@ const runCallbacks = async (payload: Payload, callbacks: Callback[]): Promise<vo
 /**
  * How often transactions with deferred work are checked for having ended unseen. Not part
  * of the package's entry point; exported for this package's own tests.
+ *
+ * @internal
  */
 export const UNOBSERVED_END_CHECK_INTERVAL_MS = 2000
 
