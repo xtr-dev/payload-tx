@@ -41,6 +41,10 @@ jobs:
             run: pnpm typecheck
           - name: Lint
             run: pnpm lint
+          # Unused files, exports and dependencies, and imports of packages that
+          # package.json does not list. See knip.jsonc for what is left out and why.
+          - name: Knip
+            run: pnpm knip
           - name: Test (SQLite)
             run: pnpm test
           # The lockfile has the newest Payload the library is developed on. The helpers

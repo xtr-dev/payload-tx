@@ -29,7 +29,7 @@ export interface AdapterInternals {
 }
 
 /** One entry of the adapter's `sessions` registry. */
-export interface OpenTransaction {
+interface OpenTransaction {
   /** The Drizzle transaction (Drizzle adapters only). */
   db?: unknown
   /** Tells whether a MongoDB session is still in a transaction (Mongoose adapter only). */

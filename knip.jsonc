@@ -1,0 +1,22 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+  // The entry points are not listed here: knip takes them from `exports` and `main` in
+  // package.json (src/index.ts and src/testing/index.ts), the test files and the global
+  // setup from vitest.config.ts, and the shell script from the `test:pack` script.
+  //
+  // `src` is the published code, marked with `!` so that `knip --production` looks at
+  // nothing else. Without the mark that mode reports the test helpers as unused files,
+  // because the spec files that import them are not production entry points.
+  "project": ["src/**/*.ts!", "tests/**/*.ts", "types/**/*.d.ts", "*.{js,ts}"],
+  "ignoreDependencies": [
+    // Imported in src/testing/globalSetup.ts through a specifier held in a variable, so
+    // that hosts which do not use the in-memory MongoDB need not install this optional
+    // peer. Knip cannot follow that import. It is a devDependency here because
+    // `pnpm test:mongo` without DATABASE_URI starts the in-memory replica set.
+    "mongodb-memory-server",
+    // No script runs it. It is installed so that editors format with the version and the
+    // .prettierrc.json of this repository; the lint rules assume Prettier's style
+    // (eslint-config-prettier in @payloadcms/eslint-config).
+    "prettier"
+  ]
+}
