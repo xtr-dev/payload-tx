@@ -17,7 +17,7 @@ The examples on this page are about one plugin, which adds a `reports` collectio
 
 - **Claim a document.** `claimUpdate` changes a document only if it still has the values you expect, in one atomic statement, and returns whether it did. Say several workers (a worker is any code of yours that picks up reports, such as a job task) try to move the same report from `pending` to `running`. One of them gets `true`, so the report is built once. Outside a transaction the others get `false`, on all three databases. Inside a transaction they get `false` on Postgres and an error on MongoDB, and on SQLite the second operation fails before it reaches its claim (see [Concurrent claims](#concurrent-claims)).
 
-  Doing this by hand goes wrong: a read followed by a write lets two workers win. So does `payload.db.updateOne({ where })` on Postgres and SQLite, where it is a select followed by an update. `claimUpdate` sends its own single `UPDATE` there, so the result does not depend on which Payload version the host application (the Payload app your plugin is installed in) has. [INTERNALS.md](https://github.com/xtr-dev/payload-tx/blob/main/INTERNALS.md#why-claimupdate-does-not-use-payloads-conditional-update) explains why it does not use Payload's `atomic` option.
+  Doing this by hand goes wrong: a read followed by a write lets two workers win. So does `payload.db.updateOne({ where })` on Postgres and SQLite, where it is a select followed by an update. `claimUpdate` sends its own single `UPDATE` there, so the result does not depend on which Payload version the host application (the Payload app your plugin is installed in) has. [INTERNALS.md](https://github.com/xtr-dev/payload-tx/blob/main/INTERNALS.md#why-claimupdate-does-not-use-payloads-conditional-update) explains why it does not use the `atomic` option of `payload.db.updateOne`.
 - **Run work after the commit.** A hook runs inside the transaction of the operation that fired it. An email or a webhook sent from the hook, or a message put on an external queue, can therefore be about a document that is rolled back a moment later. `deferUntilCommitted` holds such work back until the transaction has committed, and drops it when the transaction is rolled back. (In [two cases](#when-deferred-work-runs-without-a-commit) the library cannot see how a transaction ended, and the work can run after a rollback.) A job for Payload's own job queue needs no deferring: [queue it in the hook with `req`](#deferred-work-delays-the-operation-and-is-not-durable).
 
 A worker that claims a report, as a task for Payload's job queue:
@@ -49,7 +49,9 @@ export const buildReportTask: TaskConfig<{ input: { reportId: string }; output: 
 }
 ```
 
-A report whose build throws stays `running`. [Claiming a document](#claiming-a-document) shows how another worker takes it over. Work deferred from an `afterChange` hook of `reports`, where `doc` and `req` are the hook's arguments and `sendWebhook` is your own function:
+A report whose build throws stays `running`. [Claiming a document](#claiming-a-document) shows how another worker takes it over.
+
+Work deferred from an `afterChange` hook of `reports`, where `doc` and `req` are the hook's arguments and `sendWebhook` is your own function:
 
 ```ts
 import type { PayloadRequest } from 'payload'
@@ -59,15 +61,15 @@ import { deferUntilCommitted } from '@xtr-dev/payload-tx'
 const notify = (workReq: PayloadRequest) => sendWebhook(workReq.payload, doc.id)
 const deferral = await deferUntilCommitted(req.payload, req, notify)
 if (deferral.status === 'no-transaction') {
-  // SQLite without `transactionOptions`, and MongoDB without a replica set: the report is
-  // already stored and nothing was deferred, so the hook does the work itself.
+  // The database has no transactions (SQLite by default, MongoDB without a replica set): the
+  // report is already stored and nothing was deferred, so the hook does the work itself.
   await notify(req)
 }
 ```
 
 The [quick start](#quick-start) has a claim and deferred work in one hook, with the imports and the collection.
 
-The other exports support these two. `runAfterCommit` is `deferUntilCommitted` for a transaction id instead of a request. `getTransactionID` and `hasActiveTransaction` tell whether a request is in an open transaction. `supportsTransactions` and `warnIfNoTransactions` tell whether the database has transactions, and warn the host at startup when it has none. `executeSqlUpdate` and the `sql…` functions run a conditional SQL statement of your own inside the request's transaction. `@xtr-dev/payload-tx/testing` is a Vitest setup for running a plugin's tests on all three databases.
+The other exports support these two. `runAfterCommit` is `deferUntilCommitted` for a transaction id instead of a request. `getTransactionID` and `hasActiveTransaction` tell whether a request is in an open transaction. `supportsTransactions` and `warnIfNoTransactions` tell whether the database has transactions, and warn the host at startup when it has none. The SQL helpers (`executeSqlUpdate` and the `sql…` functions) run a conditional SQL statement of your own inside the request's transaction. `@xtr-dev/payload-tx/testing` is a Vitest setup for running a plugin's tests on all three databases.
 
 The library does not start or commit transactions for you (use `payload.db.beginTransaction` and `payload.db.commitTransaction`), and it is not a job queue. It does not give transactions to a database that has none: there, earlier writes stay when a later step fails.
 
@@ -79,8 +81,8 @@ Versions before 1.0 may contain breaking changes in a minor release. The [change
 - **`claimUpdate` writes straight to the database.** It runs no hooks, no access control and none of Payload's field validation. It writes any top-level scalar field you name, including the `email` and the hidden `hash` of an auth collection. Never build `collection`, `set` or `onlyIf` from request input without checking what the user may change.
 - **`claimUpdate` refuses a collection with drafts.** It throws an `Error` for a collection with `versions.drafts`, on every database and before anything is written. Keep the fields you claim on in a collection without drafts. See [What it accepts](#what-it-accepts).
 - **On MongoDB, a claim inside a transaction throws when it loses.** The loser gets a write conflict instead of `false`, and the server aborts its transaction. See [Concurrent claims](#concurrent-claims).
-- **It replaces two methods of the database adapter.** Payload has no after-commit event. The first time work is deferred on a Payload instance, the library replaces `payload.db.commitTransaction` and `payload.db.rollbackTransaction` with wrappers that call the originals. Host code that saved a reference to the original methods earlier does not go through the wrappers. When such code ends a transaction, the library cannot tell whether it was committed, and [the deferred work can run although the transaction was rolled back](#when-deferred-work-runs-without-a-commit).
-- **It reads adapter internals.** `req.transactionID` alone does not say whether a request is in a transaction, so the helpers ask the adapter's own registry of open transactions, which Payload does not document. [INTERNALS.md](https://github.com/xtr-dev/payload-tx/blob/main/INTERNALS.md) lists every internal the library reads and the test that fails when it changes.
+- **The library replaces two methods of the database adapter.** Payload has no after-commit event. The first time work is deferred on a Payload instance, the library replaces `payload.db.commitTransaction` and `payload.db.rollbackTransaction` with wrappers that call the originals. Host code that saved a reference to the original methods earlier does not go through the wrappers. When such code ends a transaction, the library cannot tell whether it was committed, and [the deferred work can run although the transaction was rolled back](#when-deferred-work-runs-without-a-commit).
+- **The library reads adapter internals.** `req.transactionID` alone does not say whether a request is in a transaction, so the helpers ask the adapter's own registry of open transactions, which Payload does not document. [INTERNALS.md](https://github.com/xtr-dev/payload-tx/blob/main/INTERNALS.md) lists every internal the library reads and the test that fails when it changes.
 - **Deferred work is held in memory and delays the operation.** The operation, and its HTTP response, do not return until the deferred work has finished. There is no timeout, and the work is lost when the process dies first. See [Deferred work delays the operation and is not durable](#deferred-work-delays-the-operation-and-is-not-durable).
 
 ## Contents
@@ -318,13 +320,13 @@ On SQLite without `transactionOptions` there is no transaction, so `req` makes n
 - **Collections.** `collection` is a collection slug. Globals are not supported: a global's slug throws an `Error` (`unknown collection`). A collection with `versions` but without drafts works: the claim creates no version, and later reads and updates see the claimed value.
 - **Auth and upload collections work, including the fields Payload adds to them**, such as `email`, `filename` and the hidden `hash`. Nothing stops a claim from replacing a user's email address or password hash, so do not let request input choose the collection or the fields.
 - **Not collections with drafts.** A collection with `versions.drafts` throws an `Error` that names the collection, before the database is touched. Payload reads such a document for `draft: true`, and at the start of every update, from its latest version. `claimUpdate` writes the collection's own table and leaves that version as it was, so the next `payload.update` would write the old value back. The error is not an `AtomicUpdateUnavailableError`, so code that falls back to a read followed by a write on that class does not do so here: move the claimed fields to a collection without drafts.
-- **Fields.** `checkbox`, `date`, `number`, `text`, `textarea`, `email`, `code`, `select` and `radio` fields that are not localized and do not have `hasMany`. The field must be at the top level of the document's data. A field inside a `row`, a `collapsible` or a tab without a name is at the top level. A field inside a `group`, a named tab, an `array` or `blocks` is not. Relationship, upload, JSON, point and rich text fields are not supported, because the adapters store them in another table or in a form that differs per adapter.
+- **Fields.** `checkbox`, `date`, `number`, `text`, `textarea`, `email`, `code`, `select` and `radio` fields that are not localized and do not have `hasMany`. The field must be at the top level of the document's data. A field inside a `row`, a `collapsible`, a tab without a name or a `group` without a name is at the top level. A field inside a named `group`, a named tab, an `array` or `blocks` is not. Relationship, upload, JSON, point and rich text fields are not supported, because the adapters store them in another table or in a form that differs per adapter.
 - **Values** are `string`, `number`, `boolean`, `Date` (or a date string, for a date field) and `null`. In `onlyIf`, `null` matches an empty field, which on MongoDB includes a field that was never stored. A date matches the stored moment, whatever notation it was stored in (SQLite keeps the text it was given, such as `2026-01-02` or a time with a `+01:00` offset). A `select` or `radio` field takes only its own options.
 - **`id`** is a number or text and is converted to the type the collection uses: `'42'` finds the document with id `42`. Only `claimUpdate` converts ids. [`sqlIdLiteral`](https://github.com/xtr-dev/payload-tx/blob/main/docs/sql.md#sql-helpers) does not.
 
 ### Results and errors
 
-For a call that does not compete with another one, the result does not depend on the database, apart from `null` conditions on MongoDB (above):
+For a call that does not compete with another one, the result does not depend on the database, apart from `null` conditions on MongoDB (see Values under [What it accepts](#what-it-accepts)):
 
 | Input | Result |
 |---|---|
@@ -455,7 +457,7 @@ Both functions resolve with whether the database has transactions. `supportsTran
 
 ## Running your own SQL in the transaction
 
-`claimUpdate` covers equality conditions. For a conditional statement it cannot express, such as counting down a number field, `executeSqlUpdate` runs a statement of your own inside the request's transaction on Postgres and SQLite, and `getTransactionSession` returns the transaction's handle (on MongoDB, the `ClientSession`). [docs/sql.md](https://github.com/xtr-dev/payload-tx/blob/main/docs/sql.md) has an example for each and the details of every SQL function.
+`claimUpdate` covers equality conditions. For a conditional statement it cannot express, such as counting down a number field, `executeSqlUpdate` runs a statement of your own inside the request's transaction on Postgres and SQLite, and `getTransactionSession` returns the transaction's handle (on MongoDB, the `ClientSession`). [docs/sql.md](https://github.com/xtr-dev/payload-tx/blob/main/docs/sql.md) has an example for each and the details of every SQL helper.
 
 **Every value in the statement must go through `sqlLiteral` or `sqlIdLiteral`.** The adapter runs SQL text without parameters, so a value you interpolate directly is an SQL injection.
 
