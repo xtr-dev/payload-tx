@@ -3,6 +3,52 @@
   "schemaVersion": 2,
   "versions": [
     {
+      "version": "0.2.2",
+      "date": "2026-12-13",
+      "commit": "43b6ab0",
+      "breaking": false,
+      "groups": {
+        "other": [
+          {
+            "type": "test",
+            "scope": null,
+            "description": "fail the pack check when the tarball contains a declaration map (#18)",
+            "commit": "43b6ab0",
+            "hash": "43b6ab0af938c14a3db35444c457c6e588dca74b",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "chore",
+            "scope": null,
+            "description": "add knip and run it in CI (#17)",
+            "commit": "4f57d95",
+            "hash": "4f57d9598c6c9c5664d62dc90cd61faa1ece12d6",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "fix the group claim and loose references in the README (#16)",
+            "commit": "1b17713",
+            "hash": "1b17713e71d37999c822edeeb23a4bc151e54019",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "link the docs badge to plugins.xtr.dev (#15)",
+            "commit": "2929cf9",
+            "hash": "2929cf95b665756ee4ee2b855abf15d7d1b05338",
+            "breaking": false,
+            "notes": []
+          }
+        ]
+      }
+    },
+    {
       "version": "0.2.1",
       "date": "2026-12-11",
       "commit": "11f501a",
@@ -15,14 +61,8 @@
             "description": "name the package author xtr.dev (#14)",
             "commit": "11f501a",
             "hash": "11f501ab3b389832e8ad9fadbd05610d280afe7d",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "chore",
@@ -30,14 +70,8 @@
             "description": "add the MIT LICENSE file, copyright xtr.dev (#13)",
             "commit": "df05edb",
             "hash": "df05edbb18ef1750c1c48de4453269c9ebda8c4e",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "docs",
@@ -45,14 +79,8 @@
             "description": "title the README \"Payload Transactions\" (#12)",
             "commit": "23500c7",
             "hash": "23500c7709edc280050e9b7d4d0371363dc02f20",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "docs",
@@ -60,14 +88,8 @@
             "description": "add logo and badges to the README (#11)",
             "commit": "4e1a7d1",
             "hash": "4e1a7d13e5b919bafa30f5cf8bce0bf5fffa707f",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ]
       }
@@ -85,14 +107,8 @@
             "description": "claimUpdate throws for a collection with drafts instead of reporting a claim that is later undone (#10)",
             "commit": "0a99d24",
             "hash": "0a99d248d1a2bb14f32a35d286ef4817878943d2",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "fixes": [
@@ -102,14 +118,8 @@
             "description": "claimUpdate throws for a collection with drafts instead of reporting a claim that is later undone (#10)",
             "commit": "0a99d24",
             "hash": "0a99d248d1a2bb14f32a35d286ef4817878943d2",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "other": [
@@ -119,14 +129,8 @@
             "description": "queue must-happen work in the transaction, and a full worker example in the README (#9)",
             "commit": "6fe22b3",
             "hash": "6fe22b31d98caf9cd44b3bfb2f89bbe1b9ea126a",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "docs",
@@ -134,14 +138,8 @@
             "description": "reorder the README for a first reader and move reference detail out (#8)",
             "commit": "74105b0",
             "hash": "74105b08895f7374ae6dfc084e15db097b46cbe5",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "docs",
@@ -149,14 +147,8 @@
             "description": "introduce the README's example before using it (#7)",
             "commit": "375456e",
             "hash": "375456e30547715efbc006418be9198289c809ae",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "docs",
@@ -164,14 +156,8 @@
             "description": "second pass on the README after a fresh-reader review (#6)",
             "commit": "28dd179",
             "hash": "28dd179d267cf183097538a82ee1411c830dde2d",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "docs",
@@ -179,14 +165,8 @@
             "description": "rewrite the README around claimUpdate and after-commit work (#5)",
             "commit": "16a8383",
             "hash": "16a8383c1c48f511b7c6ca9dff8441ce68d244b0",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ]
       }
@@ -211,14 +191,8 @@
             "description": "close review findings in the SQL helpers, claimUpdate and after-commit (#2)",
             "commit": "3e54a4d",
             "hash": "3e54a4d0667350a5494584512b5b7a6ff50ec276",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "features": [
@@ -228,14 +202,8 @@
             "description": "warn at startup when the database has no transactions (#3)",
             "commit": "039c019",
             "hash": "039c019f519f25c37dece48520aa29bba9f3a550",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "feat",
@@ -243,14 +211,8 @@
             "description": "transaction helpers, claimUpdate, after-commit callbacks and test setup (#1)",
             "commit": "9b5b297",
             "hash": "9b5b297d61c036575a4fcfcfc5f9ac1ebd720044",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "fixes": [
@@ -260,14 +222,8 @@
             "description": "close review findings in the SQL helpers, claimUpdate and after-commit (#2)",
             "commit": "3e54a4d",
             "hash": "3e54a4d0667350a5494584512b5b7a6ff50ec276",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "other": [
@@ -277,18 +233,8 @@
             "description": "start the package version at 0.0.0 so the first release can be 0.1.0 (#4)",
             "commit": "6ad380c",
             "hash": "6ad380c3936d11fc9c461179f17b333b270c2707",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "t <t@example.invalid>"
-              },
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "chore",
@@ -296,14 +242,8 @@
             "description": "add licence and gitignore",
             "commit": "ef96211",
             "hash": "ef962115648498c117fe35dfe3834a53d2b1ce4e",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-Authored-By",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ]
       }

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.2](https://github.com/xtr-dev/payload-tx/compare/v0.2.1...v0.2.2) - 2026-12-13
+
+### Other
+- fail the pack check when the tarball contains a declaration map ([#18](https://github.com/xtr-dev/payload-tx/issues/18)) ([43b6ab0](https://github.com/xtr-dev/payload-tx/commit/43b6ab0af938c14a3db35444c457c6e588dca74b))
+- add knip and run it in CI ([#17](https://github.com/xtr-dev/payload-tx/issues/17)) ([4f57d95](https://github.com/xtr-dev/payload-tx/commit/4f57d9598c6c9c5664d62dc90cd61faa1ece12d6))
+- fix the group claim and loose references in the README ([#16](https://github.com/xtr-dev/payload-tx/issues/16)) ([1b17713](https://github.com/xtr-dev/payload-tx/commit/1b17713e71d37999c822edeeb23a4bc151e54019))
+- link the docs badge to plugins.xtr.dev ([#15](https://github.com/xtr-dev/payload-tx/issues/15)) ([2929cf9](https://github.com/xtr-dev/payload-tx/commit/2929cf95b665756ee4ee2b855abf15d7d1b05338))
+
 ## [0.2.1](https://github.com/xtr-dev/payload-tx/compare/v0.2.0...v0.2.1) - 2026-12-11
 
 ### Other
