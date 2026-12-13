@@ -49,6 +49,12 @@ updates:
       - dependency-name: '@types/node'
         update-types:
           - version-update:semver-major
+      # mongodb-memory-server majors. The package's peer range for it is `>=10`, and the
+      # tests run on 10.x so that the oldest version hosts may have is the one that is
+      # checked. Raise the devDependency by hand when the peer range's floor is raised.
+      - dependency-name: mongodb-memory-server
+        update-types:
+          - version-update:semver-major
     groups:
       security:
         applies-to: security-updates
