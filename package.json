@@ -59,7 +59,7 @@
     "@payloadcms/db-postgres": "3.96.0",
     "@payloadcms/db-sqlite": "3.96.0",
     "@payloadcms/eslint-config": "3.9.0",
-    "@swc/cli": "0.6.0",
+    "@swc/cli": "0.8.2",
     "@swc/core": "^1.15.0",
     "@types/node": "^22.5.4",
     "cross-env": "^7.0.3",
