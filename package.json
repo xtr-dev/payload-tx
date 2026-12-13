@@ -40,7 +40,7 @@
     "build": "pnpm build:types && pnpm build:swc",
     "build:swc": "swc ./src -d ./dist --config-file .swcrc --strip-leading-paths",
     "build:types": "tsc -p tsconfig.build.json",
-    "clean": "rimraf {dist,*.tsbuildinfo}",
+    "clean": "rimraf --glob \"{dist,*.tsbuildinfo}\"",
     "knip": "knip && knip --production",
     "lint": "eslint",
     "lint:fix": "eslint ./src --fix",
@@ -59,7 +59,7 @@
     "@payloadcms/db-postgres": "3.96.0",
     "@payloadcms/db-sqlite": "3.96.0",
     "@payloadcms/eslint-config": "3.9.0",
-    "@swc/cli": "0.6.0",
+    "@swc/cli": "0.8.2",
     "@swc/core": "^1.15.0",
     "@types/node": "^22.5.4",
     "cross-env": "^7.0.3",
@@ -69,7 +69,7 @@
     "mongodb-memory-server": "10.1.4",
     "payload": "3.96.0",
     "prettier": "^3.4.2",
-    "rimraf": "3.0.2",
+    "rimraf": "6.1.5",
     "typescript": "5.7.3",
     "vitest": "^4.1.12"
   },
@@ -121,7 +121,13 @@
       "esbuild",
       "unrs-resolver",
       "mongodb-memory-server"
-    ]
+    ],
+    "overrides": {
+      "@eslint/plugin-kit@<0.3.4": "0.3.4",
+      "esbuild@<0.25.0": "^0.25.0",
+      "minimatch@>=7.0.0 <11.0.10": "11.0.10",
+      "mongodb@>=6.11.0 <6.22.0": "6.22.0"
+    }
   },
   "registry": "https://registry.npmjs.org/",
   "packageManager": "pnpm@10.12.4+sha512.5ea8b0deed94ed68691c9bad4c955492705c5eeb8a87ef86bc62c74a26b037b08ff9570f108b2e4dbd1dd1a9186fea925e527f141c648e85af45631074680184"
