@@ -117,7 +117,7 @@ The tests run on `@payloadcms/db-postgres` (Postgres 16), `@payloadcms/db-sqlite
 ## Requirements
 
 - `payload` `^3.37.0`, a peer dependency. CI runs the tests on 3.37.0 and on the version pinned in the `devDependencies` of [`package.json`](https://github.com/xtr-dev/payload-tx/blob/main/package.json). Before Payload 3.95.0, a `COMMIT` that fails on Postgres or SQLite goes unnoticed, and deferred work [runs anyway](#when-deferred-work-runs-without-a-commit).
-- Node.js `^18.20.2` or `>=20.9.0`. The package is ESM only.
+- Node.js `^22.23.5`, `^24.22.3` or `>=26.13.1`. The package is ESM only.
 - The package depends on no database adapter. Only `@xtr-dev/payload-tx/testing` imports them.
 
 A plugin lists the package under `dependencies`, so the host application does not install it. There is nothing to register: no entry in `plugins`, no migration, no import map entry and no generated types. An application can call the helpers from its own hooks in the same way a plugin does.
