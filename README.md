@@ -15,10 +15,16 @@ Database transaction helpers for authors of Payload CMS 3 plugins, on Postgres, 
 
 The examples on this page are about one plugin, which adds a `reports` collection: each document is a report waiting to be built and has a `status`. A plugin like it usually needs two things that Payload does not provide on every version this library supports (3.37 and later):
 
-- **Claim a document.** `claimUpdate` changes a document only if it still has the values you expect, in one atomic statement, and returns whether it did. Say several workers (a worker is any code of yours that picks up reports, such as a job task) try to move the same report from `pending` to `running`. One of them gets `true`, so the report is built once. Outside a transaction the others get `false`, on all three databases. Inside a transaction they get `false` on Postgres and an error on MongoDB, and on SQLite the second operation fails before it reaches its claim (see [Concurrent claims](#concurrent-claims)).
+- **Claim a document.** `claimUpdate` changes a document only if it still has the values you expect, in one atomic statement, and returns whether it did. Say several workers (a worker is any code of yours that picks up reports, such as a job task) try to move the same report from `pending` to `running`. One of them gets `true`, so the report is built once.
 
-  Doing this by hand goes wrong: a read followed by a write lets two workers win. So does `payload.db.updateOne({ where })` on Postgres and SQLite, where it is a select followed by an update. `claimUpdate` sends its own single `UPDATE` there, so the result does not depend on which Payload version the host application (the Payload app your plugin is installed in) has. [INTERNALS.md](https://github.com/xtr-dev/payload-tx/blob/main/INTERNALS.md#why-claimupdate-does-not-use-payloads-conditional-update) explains why it does not use the `atomic` option of `payload.db.updateOne`.
-- **Run work after the commit.** A hook runs inside the transaction of the operation that fired it. An email or a webhook sent from the hook, or a message put on an external queue, can therefore be about a document that is rolled back a moment later. `deferUntilCommitted` holds such work back until the transaction has committed, and drops it when the transaction is rolled back. (In [two cases](#when-deferred-work-runs-without-a-commit) the library cannot see how a transaction ended, and the work can run after a rollback.) A job for Payload's own job queue needs no deferring: [queue it in the hook with `req`](#deferred-work-delays-the-operation-and-is-not-durable).
+  Outside a transaction the others get `false`, on all three databases. Inside a transaction they get `false` on Postgres and an error on MongoDB, and on SQLite the second operation fails before it reaches its claim (see [Concurrent claims](#concurrent-claims)).
+
+  Doing this by hand goes wrong: a read followed by a write lets two workers win. So does `payload.db.updateOne({ where })` on Postgres and SQLite, where it is a select followed by an update.
+
+  `claimUpdate` sends its own single `UPDATE` there, so the result does not depend on which Payload version the host application (the Payload app your plugin is installed in) has. [INTERNALS.md](https://github.com/xtr-dev/payload-tx/blob/main/INTERNALS.md#why-claimupdate-does-not-use-payloads-conditional-update) explains why it does not use the `atomic` option of `payload.db.updateOne`.
+- **Run work after the commit.** A hook runs inside the transaction of the operation that fired it. An email or a webhook sent from the hook, or a message put on an external queue, can therefore be about a document that is rolled back a moment later.
+
+  `deferUntilCommitted` holds such work back until the transaction has committed, and drops it when the transaction is rolled back. (In [two cases](#when-deferred-work-runs-without-a-commit) the library cannot see how a transaction ended, and the work can run after a rollback.) A job for Payload's own job queue needs no deferring: [queue it in the hook with `req`](#deferred-work-delays-the-operation-and-is-not-durable).
 
 A worker that claims a report, as a task for Payload's job queue:
 
@@ -69,7 +75,13 @@ if (deferral.status === 'no-transaction') {
 
 The [quick start](#quick-start) has a claim and deferred work in one hook, with the imports and the collection.
 
-The other exports support these two. `runAfterCommit` is `deferUntilCommitted` for a transaction id instead of a request. `getTransactionID` and `hasActiveTransaction` tell whether a request is in an open transaction. `supportsTransactions` and `warnIfNoTransactions` tell whether the database has transactions, and warn the host at startup when it has none. The SQL helpers (`executeSqlUpdate` and the `sql…` functions) run a conditional SQL statement of your own inside the request's transaction. `@xtr-dev/payload-tx/testing` is a Vitest setup for running a plugin's tests on all three databases.
+The other exports support these two:
+
+- `runAfterCommit` is `deferUntilCommitted` for a transaction id instead of a request.
+- `getTransactionID` and `hasActiveTransaction` tell whether a request is in an open transaction.
+- `supportsTransactions` and `warnIfNoTransactions` tell whether the database has transactions, and warn the host at startup when it has none.
+- The SQL helpers (`executeSqlUpdate` and the `sql…` functions) run a conditional SQL statement of your own inside the request's transaction.
+- `@xtr-dev/payload-tx/testing` is a Vitest setup for running a plugin's tests on all three databases.
 
 The library does not start or commit transactions for you (use `payload.db.beginTransaction` and `payload.db.commitTransaction`), and it is not a job queue. It does not give transactions to a database that has none: there, earlier writes stay when a later step fails.
 
@@ -110,9 +122,15 @@ Whether a hook runs in a transaction depends on the database and on how the host
 | MongoDB, no replica set name | No. The adapter turns transactions off without saying so | `'no-transaction'`: you run the work yourself | No | Logs a warning |
 | SQLite | No. With `transactionOptions` on the adapter: yes, as in the Postgres row | `'no-transaction'` | Yes | Logs a warning |
 
-Payload's MongoDB adapter keeps transactions only when the connection has a replica set name, which normally comes from `?replicaSet=rs0` in the connection string. To see which row your setup is in, call [`supportsTransactions(payload)`](#does-the-database-have-transactions). With a `mongodb+srv://` string, as Atlas hands out, the driver reads the name from the cluster's DNS record, so an Atlas replica set is in the named row without the parameter. That was read from the driver's source and not run against Atlas ([details](https://github.com/xtr-dev/payload-tx/blob/main/INTERNALS.md#how-the-mongodb-adapter-decides-about-transactions)). [Payload's documentation](https://payloadcms.com/docs/database/transactions) advises against `transactionOptions` on SQLite, because it "can cause database locking issues".
+Payload's MongoDB adapter keeps transactions only when the connection has a replica set name, which normally comes from `?replicaSet=rs0` in the connection string. To see which row your setup is in, call [`supportsTransactions(payload)`](#does-the-database-have-transactions).
 
-The tests run on `@payloadcms/db-postgres` (Postgres 16), `@payloadcms/db-sqlite` and `@payloadcms/db-mongodb` (MongoDB 7, as a replica set and as a single server without one). Payload's Vercel Postgres and D1 adapters report the same adapter names as the Postgres and SQLite adapters (`postgres` and `sqlite`), so the library treats them alike, but no test runs on them. On a database adapter that is not Payload's own, `claimUpdate` throws `AtomicUpdateUnavailableError` and the SQL helpers do not work. [INTERNALS.md](https://github.com/xtr-dev/payload-tx/blob/main/INTERNALS.md#database-adapters-that-are-not-payloads-own) says what the other functions do there.
+With a `mongodb+srv://` string, as Atlas hands out, the driver reads the name from the cluster's DNS record, so an Atlas replica set is in the named row without the parameter. That was read from the driver's source and not run against Atlas ([details](https://github.com/xtr-dev/payload-tx/blob/main/INTERNALS.md#how-the-mongodb-adapter-decides-about-transactions)).
+
+[Payload's documentation](https://payloadcms.com/docs/database/transactions) advises against `transactionOptions` on SQLite, because it "can cause database locking issues".
+
+The tests run on `@payloadcms/db-postgres` (Postgres 16), `@payloadcms/db-sqlite` and `@payloadcms/db-mongodb` (MongoDB 7, as a replica set and as a single server without one). Payload's Vercel Postgres and D1 adapters report the same adapter names as the Postgres and SQLite adapters (`postgres` and `sqlite`), so the library treats them alike, but no test runs on them.
+
+On a database adapter that is not Payload's own, `claimUpdate` throws `AtomicUpdateUnavailableError` and the SQL helpers do not work. [INTERNALS.md](https://github.com/xtr-dev/payload-tx/blob/main/INTERNALS.md#database-adapters-that-are-not-payloads-own) says what the other functions do there.
 
 ## Requirements
 
@@ -229,11 +247,15 @@ This is the `reports` plugin with a log line in place of the webhook. It makes t
 
 One claim wins on every database, because these claims run outside a transaction. Which of the two wins is not fixed: `[ false, true ]` is as valid. The document that `payload.create` returned to the script still has `notified: false`, because the hook's claim does not change the `doc` Payload hands back.
 
-The two paths of the hook treat a failure in `notify` differently. Deferred work that throws is logged with `payload.logger.error` and the operation still succeeds, because its commit has happened. In the `'no-transaction'` branch the hook awaits `notify` itself, so an error there fails the operation, after the document was stored. On both paths `notified` is already `true` when `notify` runs, so a `notify` that throws, or a process that dies between the commit and the work, is not made up for on a later save. The pattern does the work at most once. When the work must be done, [queue a job in the hook](#deferred-work-delays-the-operation-and-is-not-durable) instead.
+The two paths of the hook treat a failure in `notify` differently. Deferred work that throws is logged with `payload.logger.error` and the operation still succeeds, because its commit has happened. In the `'no-transaction'` branch the hook awaits `notify` itself, so an error there fails the operation, after the document was stored.
+
+On both paths `notified` is already `true` when `notify` runs, so a `notify` that throws, or a process that dies between the commit and the work, is not made up for on a later save. The pattern does the work at most once. When the work must be done, [queue a job in the hook](#deferred-work-delays-the-operation-and-is-not-durable) instead.
 
 ## API overview
 
-Everything is exported from `@xtr-dev/payload-tx`. Every function that takes `payload` throws a `TypeError` when it is not a Payload instance (`resolveSqlTable` does not check). The last column lists what a function throws besides that. Most functions take the Payload instance as their first argument, also when they take a `req`, because `req` may be `undefined` or a bare `{ transactionID }` without a `payload`.
+Everything is exported from `@xtr-dev/payload-tx`. Every function that takes `payload` throws a `TypeError` when it is not a Payload instance (`resolveSqlTable` does not check). The last column lists what a function throws besides that.
+
+Most functions take the Payload instance as their first argument, also when they take a `req`, because `req` may be `undefined` or a bare `{ transactionID }` without a `payload`.
 
 | Function | What it does | Returns | Throws |
 |---|---|---|---|
@@ -268,9 +290,13 @@ A full `PayloadRequest` fits, and so does `{ transactionID }` with an id from `p
 | `AtomicUpdateUnavailableError` | `claimUpdate` | The adapter is not Payload's Postgres, SQLite or MongoDB adapter, or the adapter's schema has no table for the collection or no column for a field. Nothing was written |
 | `TransactionNotOpenError` | `runAfterCommit` | The adapter does not hold the given transaction as open. Nothing was registered |
 
-Both extend `Error` and add no properties: `name` is the class name, and the details (the adapter, the transaction id) are in `message` only. The table and column lookup reads the schema the adapter built from your config, not the database. A migration that has not run therefore does not cause `AtomicUpdateUnavailableError`: it makes the statement fail with the database's error.
+Both extend `Error` and add no properties: `name` is the class name, and the details (the adapter, the transaction id) are in `message` only.
 
-Catch `AtomicUpdateUnavailableError` with `instanceof` to decide whether a read followed by a write is acceptable where the atomic statement is not available. `claimUpdate` does not make that choice for you, because two callers can then both be told they won. `instanceof` works for an error thrown by the copy of the package your code imported, which covers a `try` around your own call. Code that receives errors from another copy's call compares `error.name` ([why](https://github.com/xtr-dev/payload-tx/blob/main/INTERNALS.md#state-shared-between-copies-of-the-library)).
+The table and column lookup reads the schema the adapter built from your config, not the database. A migration that has not run therefore does not cause `AtomicUpdateUnavailableError`: it makes the statement fail with the database's error.
+
+Catch `AtomicUpdateUnavailableError` with `instanceof` to decide whether a read followed by a write is acceptable where the atomic statement is not available. `claimUpdate` does not make that choice for you, because two callers can then both be told they won.
+
+`instanceof` works for an error thrown by the copy of the package your code imported, which covers a `try` around your own call. Code that receives errors from another copy's call compares `error.name` ([why](https://github.com/xtr-dev/payload-tx/blob/main/INTERNALS.md#state-shared-between-copies-of-the-library)).
 
 ## Claiming a document
 
@@ -285,7 +311,9 @@ interface ClaimUpdateArgs {
 type ClaimValue = boolean | Date | null | number | string
 ```
 
-`claimUpdate` sets the fields in `set` if every field in `onlyIf` equals the given value, in one atomic statement. It returns `true` when it changed the document. It returns `false`, having written nothing, when a condition did not hold or the document does not exist. Without `onlyIf` the only condition is that the document exists. When several callers send the same claim and `set` makes the condition false, one of them gets `true`. What the others get is under [Concurrent claims](#concurrent-claims).
+`claimUpdate` sets the fields in `set` if every field in `onlyIf` equals the given value, in one atomic statement. It returns `true` when it changed the document. It returns `false`, having written nothing, when a condition did not hold or the document does not exist. Without `onlyIf` the only condition is that the document exists.
+
+When several callers send the same claim and `set` makes the condition false, one of them gets `true`. What the others get is under [Concurrent claims](#concurrent-claims).
 
 Conditions are equalities. For a range condition such as "older than", read the value, test it in your code, and claim with the value you read. This takes over a report whose worker has been silent for ten minutes, where `startedAt` is a date field of `reports`, which Payload returns as a date string and `onlyIf` accepts as one:
 
@@ -336,7 +364,9 @@ For a call that does not compete with another one, the result does not depend on
 | An adapter other than Payload's own | Throws `AtomicUpdateUnavailableError` before anything is written, see [Types and errors](#types-and-errors) |
 | The database fails (lock timeout, serialization failure, write conflict, lost connection) | Throws, see below |
 
-When the database fails on Postgres or SQLite, the error's message is `The database refused the statement:` followed by the database's reason, and its `cause` is the database's own error (on Postgres, `error.cause.code` is the SQLSTATE error code, such as `55P03` for a lock timeout). The statement and its values are not in the message. The transaction of `req` stays usable, because `claimUpdate` undoes the failed statement alone, as [`executeSqlUpdate`](https://github.com/xtr-dev/payload-tx/blob/main/docs/sql.md#sql-helpers) does. On MongoDB the driver's error is thrown as it is, and a transaction of `req` is aborted by the server.
+When the database fails on Postgres or SQLite, the error's message is `The database refused the statement:` followed by the database's reason, and its `cause` is the database's own error (on Postgres, `error.cause.code` is the SQLSTATE error code, such as `55P03` for a lock timeout). The statement and its values are not in the message.
+
+The transaction of `req` stays usable, because `claimUpdate` undoes the failed statement alone, as [`executeSqlUpdate`](https://github.com/xtr-dev/payload-tx/blob/main/docs/sql.md#sql-helpers) does. On MongoDB the driver's error is thrown as it is, and a transaction of `req` is aborted by the server.
 
 ### Concurrent claims
 
@@ -348,11 +378,15 @@ Claims sent outside a transaction, on any of the three databases, return `true` 
 | SQLite with `transactionOptions` | The same statement | Is not reached. SQLite has one writing transaction per database, and with the adapter's default client settings on a local file the second operation fails at once with `SQLITE_BUSY: database is locked` when it tries to begin its transaction |
 | MongoDB | `payload.db.updateOne` with the conditions in `where`, which the adapter runs as one `findOneAndUpdate` | Throws at once, and its transaction is aborted |
 
-**On MongoDB, let the write conflict fail the operation.** The error is the driver's `MongoServerError` with `code: 112`, `codeName: 'WriteConflict'` and the error label `TransientTransactionError`. Catching it in the hook does not save the operation: the server has aborted the transaction, every later statement on `req` fails with `NoSuchTransaction`, and so does the commit. Let it propagate, so that Payload rolls the operation back. The code that started the operation can then run the whole operation again, in a new transaction, where the claim returns `false` once the winner has committed. Payload does not retry by itself. A plugin that wants `false` without an error makes the claim where there is no transaction, for example in a worker that calls `claimUpdate` without `req`.
+**On MongoDB, let the write conflict fail the operation.** The error is the driver's `MongoServerError` with `code: 112`, `codeName: 'WriteConflict'` and the error label `TransientTransactionError`. Catching it in the hook does not save the operation: the server has aborted the transaction, every later statement on `req` fails with `NoSuchTransaction`, and so does the commit. Let it propagate, so that Payload rolls the operation back.
+
+The code that started the operation can then run the whole operation again, in a new transaction, where the claim returns `false` once the winner has committed. Payload does not retry by itself. A plugin that wants `false` without an error makes the claim where there is no transaction, for example in a worker that calls `claimUpdate` without `req`.
 
 ## Running work after the commit
 
-Use `deferUntilCommitted` wherever you have the `PayloadRequest`: in collection and global hooks, and in a custom endpoint, where it returns `'no-transaction'` unless your code began a transaction on the request. Use `runAfterCommit` when you have a transaction id and no request, or when you want to be told that the work was dropped. Defer work that has an effect outside the database, and work that opens its own transaction, which cannot see the hook's uncommitted rows.
+Use `deferUntilCommitted` wherever you have the `PayloadRequest`: in collection and global hooks, and in a custom endpoint, where it returns `'no-transaction'` unless your code began a transaction on the request. Use `runAfterCommit` when you have a transaction id and no request, or when you want to be told that the work was dropped.
+
+Defer work that has an effect outside the database, and work that opens its own transaction, which cannot see the hook's uncommitted rows.
 
 ### Defer work from a hook
 
@@ -378,11 +412,15 @@ Run the work yourself only for `'no-transaction'`. Code that treats every status
 - It resolves to `null` when the transaction was rolled back or its commit failed. `work` was not called. A `work` that itself returns `null` cannot be told apart from this.
 - It rejects with the error `work` threw. The same error is logged with `payload.logger.error`, and it does not reach the operation, whose commit has happened.
 
-You may ignore `completion`. The library attaches its own handler, so a rejection that nobody awaits is not an unhandled rejection. **Do not await `completion` inside the hook.** It settles after the commit, and the commit happens after the hook returns, so the operation would never finish. Await it in code that runs after the commit, such as the code that began the transaction and has committed it.
+You may ignore `completion`. The library attaches its own handler, so a rejection that nobody awaits is not an unhandled rejection.
+
+**Do not await `completion` inside the hook.** It settles after the commit, and the commit happens after the hook returns, so the operation would never finish. Await it in code that runs after the commit, such as the code that began the transaction and has committed it.
 
 ### Register a callback for a transaction id
 
-`runAfterCommit(payload, transactionID, run, onDropped?)` is the function `deferUntilCommitted` is built on. It registers `run` for the id of an open transaction. After the commit `run` is called, without arguments. On a rollback, or a commit that throws, `run` is not called and `onDropped` is called instead. An error from `run` or `onDropped` is logged with `payload.logger.error` and does not reach the operation.
+`runAfterCommit(payload, transactionID, run, onDropped?)` is the function `deferUntilCommitted` is built on. It registers `run` for the id of an open transaction.
+
+After the commit `run` is called, without arguments. On a rollback, or a commit that throws, `run` is not called and `onDropped` is called instead. An error from `run` or `onDropped` is logged with `payload.logger.error` and does not reach the operation.
 
 A helper that is handed the id of a transaction it does not own can register its follow-up without knowing where the commit happens. `buildReport` stands for your own function:
 
@@ -402,7 +440,9 @@ const buildAfterCommit = (payload: Payload, transactionID: number | string, repo
 
 The code that began the transaction with `payload.db.beginTransaction()` calls `buildAfterCommit` with that id and the report's id before it commits. Its `payload.db.commitTransaction(transactionID)` then resolves after `buildReport` has finished. `beginTransaction` returns `null` on a database without transactions, so check for that first.
 
-The transaction must be open when the work is registered. In a hook, take the id from [`getTransactionID`](#is-this-request-in-a-transaction), which unlike `req.transactionID` only returns the id of a transaction that is open, and register right away: after an `await`, the transaction may have ended. For a transaction that was committed or rolled back, an id that never was a transaction, or a database without transactions, `runAfterCommit` throws `TransactionNotOpenError`, registers nothing and calls neither `run` nor `onDropped`.
+The transaction must be open when the work is registered. In a hook, take the id from [`getTransactionID`](#is-this-request-in-a-transaction), which unlike `req.transactionID` only returns the id of a transaction that is open, and register right away: after an `await`, the transaction may have ended.
+
+For a transaction that was committed or rolled back, an id that never was a transaction, or a database without transactions, `runAfterCommit` throws `TransactionNotOpenError`, registers nothing and calls neither `run` nor `onDropped`.
 
 ### A request outside the transaction
 
@@ -410,27 +450,37 @@ The transaction must be open when the work is registered. In a hook, take the id
 
 `deferUntilCommitted` uses it for the request it hands to deferred work. Call it yourself when a hook starts several operations at the same time, and give each its own `withoutTransaction(req)`: MongoDB rejects concurrent commands on one transaction. Those operations are then outside the hook's transaction.
 
-What is written through it while the request's transaction is still open is committed on its own, and stays when that transaction is rolled back. Such a write must also stay away from documents the open transaction has written. The transaction keeps its lock until the hook returns, and the hook is waiting for the write: on Postgres the operation hangs (or fails with SQLSTATE `55P03` when the connection has a `lock_timeout`), and on MongoDB the write fails with a write conflict. On SQLite with `transactionOptions` any write fails with `SQLITE_BUSY: database is locked`, whichever document it is for.
+What is written through it while the request's transaction is still open is committed on its own, and stays when that transaction is rolled back. Such a write must also stay away from documents the open transaction has written.
+
+The transaction keeps its lock until the hook returns, and the hook is waiting for the write: on Postgres the operation hangs (or fails with SQLSTATE `55P03` when the connection has a `lock_timeout`), and on MongoDB the write fails with a write conflict. On SQLite with `transactionOptions` any write fails with `SQLITE_BUSY: database is locked`, whichever document it is for.
 
 ### Deferred work delays the operation and is not durable
 
-After the commit, the callbacks of a transaction run one after another in the order they were registered, and `commitTransaction` resolves when the last one has finished. The operation that owns the transaction therefore returns after its deferred work, and so does the HTTP response. Work that another plugin deferred on the same transaction is in the same queue, so a slow callback of theirs delays yours. A hook that awaits the work itself, which is what happens on a database without transactions, delays the operation in the same way. There is no timeout: work that never settles keeps the operation from returning.
+After the commit, the callbacks of a transaction run one after another in the order they were registered, and `commitTransaction` resolves when the last one has finished. The operation that owns the transaction therefore returns after its deferred work, and so does the HTTP response.
+
+Work that another plugin deferred on the same transaction is in the same queue, so a slow callback of theirs delays yours. A hook that awaits the work itself, which is what happens on a database without transactions, delays the operation in the same way. There is no timeout: work that never settles keeps the operation from returning.
 
 Pending work exists only in the memory of the process. When the process exits or crashes between the commit and the work, the work is lost and nothing records that it was due. The library does not retry.
 
 So keep deferred work short. It suits work with an effect outside the database (an email, a webhook, a message for an external queue), which is then done at most once.
 
-For work that must happen, or that takes long, do not defer. Queue a job with Payload's job queue inside the hook and pass `req`, which `payload.jobs.queue` accepts on every supported Payload version. The job is then a row written in the hook's transaction: it is committed with the document, it is gone when the operation is rolled back, and a job runner cannot pick it up before the commit. In the `afterChange` hook of `reports`, for the `buildReport` task from the top of this page:
+For work that must happen, or that takes long, do not defer. Queue a job with Payload's job queue inside the hook and pass `req`, which `payload.jobs.queue` accepts on every supported Payload version.
+
+The job is then a row written in the hook's transaction: it is committed with the document, it is gone when the operation is rolled back, and a job runner cannot pick it up before the commit. In the `afterChange` hook of `reports`, for the `buildReport` task from the top of this page:
 
 ```ts
 await req.payload.jobs.queue({ task: 'buildReport', input: { reportId: String(doc.id) }, req })
 ```
 
-Without `req` the job is stored at once and stays after a rollback, so its task runs for a report that does not exist. On a database without transactions the job is stored at once with or without `req`, as the report is, and both stay when a later hook fails. A task can send the email or webhook itself. Payload runs a task that throws again when the task has `retries`, so write it to be safe to repeat.
+Without `req` the job is stored at once and stays after a rollback, so its task runs for a report that does not exist. On a database without transactions the job is stored at once with or without `req`, as the report is, and both stay when a later hook fails.
+
+A task can send the email or webhook itself. Payload runs a task that throws again when the task has `retries`, so write it to be safe to repeat.
 
 ### When deferred work runs without a commit
 
-A `commitTransaction` that resolves does not always mean the data is stored. The library checks for the cases it can detect (a transaction the adapter no longer holds, one that MongoDB aborted, one that can no longer run a statement on Postgres or SQLite) and drops the work then. [INTERNALS.md](https://github.com/xtr-dev/payload-tx/blob/main/INTERNALS.md#when-a-resolved-commit-is-not-a-commit) describes the checks. Two cases remain in which deferred work runs although the data may not be stored:
+A `commitTransaction` that resolves does not always mean the data is stored. The library checks for the cases it can detect (a transaction the adapter no longer holds, one that MongoDB aborted, one that can no longer run a statement on Postgres or SQLite) and drops the work then. [INTERNALS.md](https://github.com/xtr-dev/payload-tx/blob/main/INTERNALS.md#when-a-resolved-commit-is-not-a-commit) describes the checks.
+
+Two cases remain in which deferred work runs although the data may not be stored:
 
 1. **Payload before 3.95.0 on Postgres or SQLite, when the `COMMIT` statement itself fails**, for example with a serialization failure or a connection lost at that moment. The adapter swallows the error, so the commit looks successful and the work runs.
 2. **A transaction that ends without the wrappers seeing it**, because host code called a saved reference to the adapter's original method or ended the transaction on the database client. While work is pending, a check every 2 seconds (its timer does not keep the process alive) finds that the transaction is gone, cannot tell how it ended, and runs the work with a warning in the log.
@@ -441,15 +491,23 @@ A `commitTransaction` that resolves does not always mean the data is stored. The
 
 `getTransactionID` returns the id of the open transaction `req` is part of, or `undefined`. `hasActiveTransaction` returns whether there is one.
 
-Reading `req.transactionID` yourself does not answer the question. Besides an id it can hold a promise for the id while Payload is opening the transaction, a promise for `null` on an adapter without transactions, an empty object after the request populated a relationship (Payload's data loader rewrites the field), or the id of a transaction that has ended. The helpers count a value as an open transaction only when it is a string or number and the adapter of `payload` still lists that transaction as open.
+Reading `req.transactionID` yourself does not answer the question.
+
+Besides an id it can hold a promise for the id while Payload is opening the transaction, a promise for `null` on an adapter without transactions, an empty object after the request populated a relationship (Payload's data loader rewrites the field), or the id of a transaction that has ended. The helpers count a value as an open transaction only when it is a string or number and the adapter of `payload` still lists that transaction as open.
 
 ### Does the database have transactions?
 
-A plugin that writes several documents in one operation relies on a transaction to store all of them or none. Payload's adapters run without one and report nothing (see [What you get per database](#what-you-get-per-database)), and a failure halfway then leaves the earlier writes in place. `warnIfNoTransactions` tells the host at startup. Call it from the plugin's `onInit` with the plugin's package name, as in the [quick start](#quick-start).
+A plugin that writes several documents in one operation relies on a transaction to store all of them or none. Payload's adapters run without one and report nothing (see [What you get per database](#what-you-get-per-database)), and a failure halfway then leaves the earlier writes in place.
 
-Both functions resolve with whether the database has transactions. `supportsTransactions` logs nothing. It asks the adapter to open a transaction and, when one was opened, rolls it back at once, so nothing is written and nothing stays open. The answer is found once per Payload instance and remembered. Call either function when the database is connected, which it is in `onInit`.
+`warnIfNoTransactions` tells the host at startup. Call it from the plugin's `onInit` with the plugin's package name, as in the [quick start](#quick-start).
 
-`warnIfNoTransactions` logs with `payload.logger.warn` when there are none. The text depends on the cause: MongoDB whose client has no replica set name (the warning says that a replica set with `replicaSet` in the connection URL enables transactions), SQLite (the text is in the [quick start](#quick-start)), or another adapter without transactions, such as Postgres with `transactionOptions: false`. Every warning ends with the plugins it is about and how to turn it off: `Reported for: my-reports-plugin. Set PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING=true to silence this warning.`
+Both functions resolve with whether the database has transactions. `supportsTransactions` logs nothing.
+
+It asks the adapter to open a transaction and, when one was opened, rolls it back at once, so nothing is written and nothing stays open. The answer is found once per Payload instance and remembered. Call either function when the database is connected, which it is in `onInit`.
+
+`warnIfNoTransactions` logs with `payload.logger.warn` when there are none. The text depends on the cause: MongoDB whose client has no replica set name (the warning says that a replica set with `replicaSet` in the connection URL enables transactions), SQLite (the text is in the [quick start](#quick-start)), or another adapter without transactions, such as Postgres with `transactionOptions: false`.
+
+Every warning ends with the plugins it is about and how to turn it off: `Reported for: my-reports-plugin. Set PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING=true to silence this warning.`
 
 - The warning is logged once per Payload instance per process, even when several plugins call. It names the plugin whose call started the check and the plugins that called before the check had finished. Plugins that call later are not named.
 - A host that runs without transactions on purpose sets the environment variable `PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING` to `true` or `1`. The functions still return `false`.
