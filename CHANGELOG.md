@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.3.0](https://github.com/xtr-dev/payload-tx/compare/v0.2.2...v0.3.0) - 2026-12-14
+
+### Breaking
+- require Node.js ^22.23.5, ^24.22.3 or >=26.13.1 ([#29](https://github.com/xtr-dev/payload-tx/issues/29)) ([a15abc9](https://github.com/xtr-dev/payload-tx/commit/a15abc9c377705e19244c4d7132bdaf7befe018b))
+
+### Other
+- **deps-dev:** Bump mongodb-memory-server from 10.1.4 to 10.4.3 in the development group ([#34](https://github.com/xtr-dev/payload-tx/issues/34)) ([a631fee](https://github.com/xtr-dev/payload-tx/commit/a631fee334021ae86bf113a7c01b65575a556796))
+- keep mongodb-memory-server on the oldest major the peer range allows ([#33](https://github.com/xtr-dev/payload-tx/issues/33)) ([9be5438](https://github.com/xtr-dev/payload-tx/commit/9be543883495b803ce53ca5e8f33d6eebfa4922a))
+- **deps-dev:** Bump typescript from 5.7.3 to 5.9.3 in the development group across 1 directory ([#28](https://github.com/xtr-dev/payload-tx/issues/28)) ([8922485](https://github.com/xtr-dev/payload-tx/commit/8922485f803e1b758e180e8c8c24a27e005c00ee))
+- **deps-dev:** move to vitest 5 and cross-env 10 ([#31](https://github.com/xtr-dev/payload-tx/issues/31)) ([dc5a9f5](https://github.com/xtr-dev/payload-tx/commit/dc5a9f583522f59568e89f08512b5af98ea2c9e1))
+- **deps:** Bump the actions group across 1 directory with 4 updates ([#20](https://github.com/xtr-dev/payload-tx/issues/20)) ([7beddae](https://github.com/xtr-dev/payload-tx/commit/7beddaed828ec23d433beed9572edf702b1017aa))
+- run CI on Node 22 and ignore majors that cannot land yet ([#27](https://github.com/xtr-dev/payload-tx/issues/27)) ([d4cd5ac](https://github.com/xtr-dev/payload-tx/commit/d4cd5ac554a07b98adab4532e6ae9a71dff4237f))
+- **deps:** clear the audit findings on development dependencies ([#26](https://github.com/xtr-dev/payload-tx/issues/26)) ([3d1c701](https://github.com/xtr-dev/payload-tx/commit/3d1c7010f59c209fcf0d3869edf6bba1909de66f))
+- limit the PR workflow's token permissions and add a Dependabot configuration ([#19](https://github.com/xtr-dev/payload-tx/issues/19)) ([69d6c14](https://github.com/xtr-dev/payload-tx/commit/69d6c14a3bb33057e819703ea8de236d2d18d37e))
+
 ## [0.2.2](https://github.com/xtr-dev/payload-tx/compare/v0.2.1...v0.2.2) - 2026-12-13
 
 ### Other
