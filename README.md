@@ -19,7 +19,7 @@ The examples on this page are about one plugin, which adds a `reports` collectio
 
   Outside a transaction the others get `false`, on all three databases. Inside a transaction they get `false` on Postgres and an error on MongoDB, and on SQLite the second operation fails before it reaches its claim (see [Concurrent claims](#concurrent-claims)).
 
-  Doing this by hand goes wrong: a read followed by a write lets two workers win. So does `payload.db.updateOne({ where })` on Postgres and SQLite, where it is a select followed by an update.
+  A read followed by a write, done by hand, lets two workers win. So does `payload.db.updateOne({ where })` on Postgres and SQLite, where it is a select followed by an update.
 
   `claimUpdate` sends its own single `UPDATE` there, so the result does not depend on which Payload version the host application (the Payload app your plugin is installed in) has. [INTERNALS.md](https://github.com/xtr-dev/payload-tx/blob/main/INTERNALS.md#why-claimupdate-does-not-use-payloads-conditional-update) explains why it does not use the `atomic` option of `payload.db.updateOne`.
 - **Run work after the commit.** A hook runs inside the transaction of the operation that fired it. An email or a webhook sent from the hook, or a message put on an external queue, can therefore be about a document that is rolled back a moment later.
@@ -140,7 +140,7 @@ On a database adapter that is not Payload's own, `claimUpdate` throws `AtomicUpd
 
 A plugin lists the package under `dependencies`, so the host application does not install it. There is nothing to register: no entry in `plugins`, no migration, no import map entry and no generated types. An application can call the helpers from its own hooks in the same way a plugin does.
 
-Two plugins can each bring a copy of the package. The copies share their state (pending work and the startup warning are kept in one place on `globalThis`), and the adapter is wrapped once. Only the error classes are not shared, see [Types and errors](#types-and-errors).
+Two plugins can each bring a copy of the package. The copies share their state (pending work and the startup warning are kept in one place on `globalThis`), and the adapter is wrapped once. Only the error classes are not shared. [Types and errors](#types-and-errors) says how to catch them across copies.
 
 ## Quick start
 
@@ -235,7 +235,7 @@ This is the `reports` plugin with a log line in place of the webhook. It makes t
    process.exit(0)
    ```
 
-4. Run it from the app's directory with `npx tsx claim.ts`, with the environment variables your config reads (database URL, secret) set, and read the output (timestamps left out here). On Postgres, and on MongoDB as a replica set with an ObjectId in place of `1`:
+4. Set the environment variables your config reads (database URL, secret), and run the script from the app's directory with `npx tsx claim.ts`. On Postgres, and on MongoDB as a replica set with an ObjectId in place of `1`, it prints (timestamps left out here):
 
    ```
    INFO: Report 1 is stored
@@ -245,11 +245,11 @@ This is the `reports` plugin with a log line in place of the webhook. It makes t
 
    On SQLite the same three lines follow a startup warning, because the database has no transactions: `WARN: Writes spanning several documents are not atomic on this database (SQLite). Reported for: my-reports-plugin. Set PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING=true to silence this warning.`
 
-One claim wins on every database, because these claims run outside a transaction. Which of the two wins is not fixed: `[ false, true ]` is as valid. The document that `payload.create` returned to the script still has `notified: false`, because the hook's claim does not change the `doc` Payload hands back.
+One claim wins on every database, because these claims run outside a transaction. Either claim can win, so the script can also print `[ false, true ]`. The document that `payload.create` returned to the script still has `notified: false`, because the hook's claim does not change the `doc` Payload hands back.
 
 The two paths of the hook treat a failure in `notify` differently. Deferred work that throws is logged with `payload.logger.error` and the operation still succeeds, because its commit has happened. In the `'no-transaction'` branch the hook awaits `notify` itself, so an error there fails the operation, after the document was stored.
 
-On both paths `notified` is already `true` when `notify` runs, so a `notify` that throws, or a process that dies between the commit and the work, is not made up for on a later save. The pattern does the work at most once. When the work must be done, [queue a job in the hook](#deferred-work-delays-the-operation-and-is-not-durable) instead.
+On both paths `notified` is already `true` when `notify` runs. A later save therefore does not retry a `notify` that threw, or work that was lost because the process died between the commit and the work. The pattern does the work at most once. When the work must be done, [queue a job in the hook](#deferred-work-delays-the-operation-and-is-not-durable) instead.
 
 ## API overview
 
@@ -450,7 +450,7 @@ For a transaction that was committed or rolled back, an id that never was a tran
 
 `deferUntilCommitted` uses it for the request it hands to deferred work. Call it yourself when a hook starts several operations at the same time, and give each its own `withoutTransaction(req)`: MongoDB rejects concurrent commands on one transaction. Those operations are then outside the hook's transaction.
 
-What is written through it while the request's transaction is still open is committed on its own, and stays when that transaction is rolled back. Such a write must also stay away from documents the open transaction has written.
+A write through it while the request's transaction is still open commits on its own, and stays when that transaction is rolled back. Such a write must also stay away from documents the open transaction has written.
 
 The transaction keeps its lock until the hook returns, and the hook is waiting for the write: on Postgres the operation hangs (or fails with SQLSTATE `55P03` when the connection has a `lock_timeout`), and on MongoDB the write fails with a write conflict. On SQLite with `transactionOptions` any write fails with `SQLITE_BUSY: database is locked`, whichever document it is for.
 
@@ -497,13 +497,13 @@ Besides an id it can hold a promise for the id while Payload is opening the tran
 
 ### Does the database have transactions?
 
-A plugin that writes several documents in one operation relies on a transaction to store all of them or none. Payload's adapters run without one and report nothing (see [What you get per database](#what-you-get-per-database)), and a failure halfway then leaves the earlier writes in place.
+A plugin that writes several documents in one operation relies on a transaction to store all of them or none. In some setups Payload's adapters run without one and do not report it (see [What you get per database](#what-you-get-per-database)), and a failure halfway then leaves the earlier writes in place.
 
 `warnIfNoTransactions` tells the host at startup. Call it from the plugin's `onInit` with the plugin's package name, as in the [quick start](#quick-start).
 
 Both functions resolve with whether the database has transactions. `supportsTransactions` logs nothing.
 
-It asks the adapter to open a transaction and, when one was opened, rolls it back at once, so nothing is written and nothing stays open. The answer is found once per Payload instance and remembered. Call either function when the database is connected, which it is in `onInit`.
+The check asks the adapter to open a transaction and, when one was opened, rolls it back at once, so nothing is written and nothing stays open. The check runs once per Payload instance, which remembers the answer. Call either function when the database is connected, which it is in `onInit`.
 
 `warnIfNoTransactions` logs with `payload.logger.warn` when there are none. The text depends on the cause: MongoDB whose client has no replica set name (the warning says that a replica set with `replicaSet` in the connection URL enables transactions), SQLite (the text is in the [quick start](#quick-start)), or another adapter without transactions, such as Postgres with `transactionOptions: false`.
 
