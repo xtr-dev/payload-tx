@@ -40,6 +40,10 @@ docker exec tx-postgres psql -U postgres -c 'ALTER SYSTEM SET standard_conformin
 
 Remove the containers when you are done: `docker rm -f tx-postgres tx-mongo tx-mongo-standalone`.
 
+## Documentation style
+
+Write the README, the pages in `docs/` and code comments by [DOCS-STYLE.md](https://github.com/xtr-dev/.github/blob/main/DOCS-STYLE.md), the writing rule for all xtr-dev plugins. Run its checklist before you merge a documentation change and before every release.
+
 ## Pull requests and releases
 
 Give a pull request a conventional-commit title (`fix: …`, `feat: …`, `docs: …`) and do not change the version in `package.json`. Releases are cut with the manual "Release" workflow, which derives the version and `CHANGELOG.md` from the titles of merged pull requests.
