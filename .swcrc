@@ -1,6 +1,5 @@
 {
   "$schema": "https://json.schemastore.org/swcrc",
-  "sourceMaps": true,
   "jsc": {
     "target": "esnext",
     "parser": {
